@@ -43,6 +43,20 @@ export function attachJsonlReader(
   };
 }
 
+/**
+ * Signal a detached child's whole process group (pid === pgid), so that
+ * grandchildren the wrapped agent spawned (tool subprocesses, helpers) die
+ * with it. Falls back to signaling the pid directly if the group is gone.
+ */
+function killGroup(proc: ChildProcess, signal: NodeJS.Signals): void {
+  if (!proc.pid) return;
+  try {
+    process.kill(-proc.pid, signal);
+  } catch {
+    try { proc.kill(signal); } catch { /* already gone */ }
+  }
+}
+
 export class ProcessManager {
   private processes = new Map<string, ChildProcess>();
   private killTimers = new Map<string, NodeJS.Timeout>();
@@ -63,6 +77,7 @@ export class ProcessManager {
       stdio: ['pipe', 'pipe', 'pipe'],
       cwd: opts.cwd,
       env: { ...(process.env as Record<string, string>), ...opts.env },
+      detached: true,
     });
     this.processes.set(taskId, proc);
     log('info', 'process_spawned', { taskId, cmd, pid: proc.pid });
@@ -118,9 +133,9 @@ export class ProcessManager {
     const proc = this.processes.get(taskId);
     if (!proc) return;
     log('warn', 'process_kill', { taskId, timeout });
-    proc.kill('SIGTERM');
+    killGroup(proc, 'SIGTERM');
     const timer = setTimeout(() => {
-      try { proc.kill('SIGKILL'); } catch { /* gone */ }
+      killGroup(proc, 'SIGKILL');
     }, timeout);
     this.killTimers.set(taskId, timer);
   }
@@ -132,11 +147,11 @@ export class ProcessManager {
       const proc = this.processes.get(id);
       if (!proc) { resolve(); return; }
       const timer = setTimeout(() => {
-        try { proc.kill('SIGKILL'); } catch { /* gone */ }
+        killGroup(proc, 'SIGKILL');
         resolve();
       }, timeout);
       proc.on('exit', () => { clearTimeout(timer); resolve(); });
-      proc.kill('SIGTERM');
+      killGroup(proc, 'SIGTERM');
     })));
   }
 
@@ -275,6 +290,7 @@ export class PersistentProcess {
       stdio: ['pipe', 'pipe', 'pipe'],
       cwd: this.opts.cwd,
       env: { ...(process.env as Record<string, string>), ...this.opts.env },
+      detached: true,
     });
 
     log('info', 'persistent_spawned', { cmd: this.cmd, pid: this.proc.pid });
@@ -476,7 +492,7 @@ export class PersistentProcess {
     if (this.proc) {
       log('info', 'persistent_kill', {});
       if (this.detachReader) { this.detachReader(); this.detachReader = null; }
-      this.proc.kill('SIGTERM');
+      killGroup(this.proc, 'SIGTERM');
       this.proc = null;
       this.activeTaskId = null;
       this.writeBuffer.clear();
