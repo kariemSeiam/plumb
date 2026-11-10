@@ -263,7 +263,7 @@ export class PlumbExecutor implements AgentExecutor {
         clearTimeout(timer);
         cleanup();
         ledger.append({ type: 'task_completed', taskId, timestamp: new Date().toISOString() });
-        bus.publish({ kind: 'message', messageId: randomUUID(), role: 'agent', parts: [{ kind: 'text', text: accumulated.text || 'Done' }] });
+        this.succeed(bus, taskId, contextId, accumulated.text || 'Done');
         bus.finished();
         this.breaker.recordSuccess();
         resolve();
@@ -346,12 +346,12 @@ export class PlumbExecutor implements AgentExecutor {
             if (code === 0) {
               this.breaker.recordSuccess();
               ledger.append({ type: 'task_completed', taskId, timestamp: new Date().toISOString(), ink });
-              bus.publish({ kind: 'message', messageId: randomUUID(), role: 'agent', parts: [{ kind: 'text', text: accumulated.text || '(no output)' }] });
+              this.succeed(bus, taskId, contextId, accumulated.text || '(no output)');
             } else {
               this.breaker.recordFailure('CLI_RUNTIME_ERROR');
               const errMsg = `Process exited with code ${code}`;
               ledger.append({ type: 'task_failed', taskId, error: errMsg, timestamp: new Date().toISOString(), ink });
-              bus.publish({ kind: 'message', messageId: randomUUID(), role: 'agent', parts: [{ kind: 'text', text: errMsg }] });
+              this.fail(bus, taskId, contextId, errMsg);
             }
             bus.finished();
             resolve();
@@ -485,6 +485,22 @@ export class PlumbExecutor implements AgentExecutor {
   isPersistentAlive(): boolean | null {
     if (this.adapter.mode !== 'persistent') return null;
     return this.persistent?.isAlive ?? false;
+  }
+
+  /** Publishes the terminal 'completed' state followed by the final message carrying `taskId`,
+   *  so a client can both see the task reach a terminal status and correlate the message back to it.
+   *  The status-update is not itself the final stream event (the message is), so `final: false`. */
+  private succeed(
+    bus: ExecutionEventBus,
+    taskId: string,
+    contextId: string,
+    text: string,
+  ): void {
+    bus.publish({
+      kind: 'status-update', taskId, contextId, final: false,
+      status: { state: 'completed', timestamp: new Date().toISOString() },
+    });
+    bus.publish({ kind: 'message', taskId, contextId, messageId: randomUUID(), role: 'agent', parts: [{ kind: 'text', text }] });
   }
 
   private fail(
