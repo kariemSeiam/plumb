@@ -233,6 +233,10 @@ export class PlumbExecutor implements AgentExecutor {
         // text-delta defeats the purpose of separating reasoning from output.
         ledger.append({ type: 'thinking', taskId, text: ev.text, timestamp: new Date().toISOString() });
       }
+      if (ev.type === 'log' && ev.text) {
+        // Operator signal (e.g. quota pressure): ledger only, not streamed.
+        ledger.append({ type: 'log', taskId, level: ev.level, text: ev.text, timestamp: new Date().toISOString() });
+      }
       if (ev.type === 'text-delta' && ev.text) {
         accumulated.text += ev.text;
         ledger.append({ type: 'progress', taskId, text: ev.text, timestamp: new Date().toISOString() });

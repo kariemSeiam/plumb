@@ -141,9 +141,10 @@ describe('ClaudeAdapter', () => {
     expect(events).toEqual([{ type: 'text-delta', text: 'Hello Claude' }]);
   });
 
-  it('filters system and rate_limit events', () => {
-    expect(adapter.parseLine(JSON.stringify({ type: 'system' }))).toEqual([]);
-    expect(adapter.parseLine(JSON.stringify({ type: 'rate_limit_event' }))).toEqual([]);
+  it('maps system and rate_limit events to warn logs with the raw frame', () => {
+    const rl = { type: 'rate_limit_event', five_hour: { status: 'warning' } };
+    expect(adapter.parseLine(JSON.stringify(rl))).toEqual([{ type: 'log', level: 'warn', text: JSON.stringify(rl) }]);
+    expect(adapter.parseLine(JSON.stringify({ type: 'system' }))).toEqual([{ type: 'log', level: 'warn', text: '{"type":"system"}' }]);
   });
 
   it('parses successful result as completed', () => {

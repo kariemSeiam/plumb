@@ -55,6 +55,7 @@ export type AdapterEvent =
   | { type: 'tool-call'; tool: string; input?: Record<string, unknown> }
   | { type: 'tool-result'; tool: string; output: string; isError?: boolean }
   | { type: 'thinking'; text: string }
+  | { type: 'log'; level: string; text: string }
   | { type: 'status'; state: 'working' | 'completed' | 'failed' }
   | { type: 'error'; message: string; code?: string };
 
