@@ -1,6 +1,6 @@
 // PLUMB — Claude Adapter
 // Wraps `claude --print --output-format stream-json --verbose`. Streaming JSONL.
-// Filters system/rate-limit events. Captures assistant messages and results.
+// Maps system/rate-limit frames to ledger logs. Captures assistant messages and results.
 // Uses shared stream-json parser for content extraction.
 
 import { execFile } from 'node:child_process';
@@ -39,8 +39,10 @@ export class ClaudeAdapter implements AgentAdapter {
       return [textDelta(raw + '\n')];
     }
 
-    // Filter non-content events
-    if (json.type === 'rate_limit_event' || json.type === 'system') return [];
+    // Keep the raw frame in the ledger so quota pressure is visible to operators
+    if (json.type === 'rate_limit_event' || json.type === 'system') {
+      return [{ type: 'log', level: 'warn', text: JSON.stringify(json) }];
+    }
 
     // Assistant message — extract text content and thinking
     if (json.type === 'assistant') {
