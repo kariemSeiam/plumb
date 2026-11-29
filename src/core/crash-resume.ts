@@ -5,7 +5,7 @@
 // The missing task_completed event IS the signal.
 // The ledger is the source of truth.
 
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { log } from './log.ts';
 
@@ -14,21 +14,29 @@ export interface CrashResumeResult {
   taskIds: string[];
 }
 
+const LOOKBACK_DAYS = 7;
+
+/** Per-day ledger files (YYYY-MM-DD.jsonl) within the lookback window, oldest first. */
+function ledgerFilesInWindow(ledgerDir: string): string[] {
+  let names: string[];
+  try {
+    names = readdirSync(ledgerDir);
+  } catch {
+    return [];
+  }
+  const cutoff = new Date(Date.now() - LOOKBACK_DAYS * 86_400_000).toISOString().slice(0, 10);
+  return names
+    .filter(n => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(n) && n.slice(0, 10) >= cutoff)
+    .sort();
+}
+
 /**
- * Scan a ledger file for tasks that were running or submitted
+ * Scan recent ledger files for tasks that were running or submitted
  * but never reached a terminal state (completed, failed, cancelled, interrupted).
  */
 export function scanForInterrupted(ledgerDir: string): CrashResumeResult {
-  const today = new Date().toISOString().slice(0, 10);
-  const ledgerPath = join(ledgerDir, `${today}.jsonl`);
-
-  if (!existsSync(ledgerPath)) {
-    return { interruptedCount: 0, taskIds: [] };
-  }
-
-  const raw = readFileSync(ledgerPath, 'utf8');
-  const lines = raw.split('\n').filter(l => l.trim().length > 0);
-  if (lines.length === 0) {
+  const files = ledgerFilesInWindow(ledgerDir);
+  if (files.length === 0) {
     return { interruptedCount: 0, taskIds: [] };
   }
 
@@ -43,6 +51,10 @@ export function scanForInterrupted(ledgerDir: string): CrashResumeResult {
   // A terminal event removes the task from tracking (null).
   // A running/submitted event marks it as active.
   const openTasks = new Map<string, string>(); // taskId → last event type
+
+  const lines = files.flatMap(f =>
+    readFileSync(join(ledgerDir, f), 'utf8').split('\n').filter(l => l.trim().length > 0),
+  );
 
   for (const line of lines) {
     try {

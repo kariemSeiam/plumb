@@ -173,3 +173,15 @@ describe('writeInterruptedEvents', () => {
     expect(events).toHaveLength(0);
   });
 });
+
+describe('scanForInterrupted — crosses midnight', () => {
+  it('finds a task left open in yesterday\'s ledger', () => {
+    const dir = tmpLedgerDir();
+    const y = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+    writeFileSync(join(dir, `${y}.jsonl`), '{"type":"task_submitted","taskId":"x1"}\n{"type":"task_running","taskId":"x1"}\n{"type":"task_submitted","taskId":"x2"}\n');
+    writeLedger(dir, ['{"type":"task_completed","taskId":"x2"}']);
+    const result = scanForInterrupted(dir);
+    expect(result.taskIds).toEqual(['x1']);
+    rmSync(dir, { recursive: true });
+  });
+});
