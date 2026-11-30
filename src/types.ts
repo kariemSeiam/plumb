@@ -74,6 +74,8 @@ export interface PlumbConfig {
   maxRequestBytes?: number;
   /** If true and no apiKey is set, reject all A2A requests. */
   denyWithoutKey?: boolean;
+  /** Origins allowed to call /a2a/*. Default empty — reject any request carrying an Origin header. */
+  allowedOrigins?: string[];
 }
 
 export interface DetectionResult {

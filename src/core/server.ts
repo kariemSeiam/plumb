@@ -182,6 +182,17 @@ export function createPlumbServer(config: PlumbConfig & { adapter: AgentAdapter 
         });
       }
 
+      // Origin check — blocks DNS-rebinding / browser-driven cross-origin calls.
+      // Default allowlist is empty: any request carrying an Origin header is rejected.
+      const allowedOrigins = new Set(config.allowedOrigins ?? []);
+      app.use('/a2a', (req: Request, res: Response, next: NextFunction) => {
+        const origin = req.headers.origin;
+        if (origin !== undefined && !allowedOrigins.has(origin)) {
+          return res.status(403).json({ error: { message: 'Origin not allowed' } });
+        }
+        next();
+      });
+
       // A2A endpoints
       app.use('/a2a/jsonrpc', a2aVersionMiddleware(taskStore));
       app.use('/a2a/jsonrpc', jsonRpcHandler({ requestHandler, userBuilder: UserBuilder.noAuthentication }));

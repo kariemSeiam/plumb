@@ -207,6 +207,8 @@ From **`src/core/server.ts`**:
 
 If **`apiKey`** is set in config, **`Authorization: Bearer <key>`** is required for `/a2a/*` (not for Agent Card or health).
 
+`plumb wrap` binds **`127.0.0.1`** by default; `--host 0.0.0.0` (or any non-loopback address) is refused unless `--key` is also set. Any `/a2a/*` request carrying an `Origin` header is rejected with **403** unless that origin is on `allowedOrigins` (`--allow-origin`, repeatable; default empty — all cross-origin calls rejected). This closes the DNS-rebinding / browser-driven path to the bridge.
+
 **Agent Card** includes `protocolVersion`, `capabilities.streaming`, `skills`, and `metadata` with `bridge`, `tier`, `mode`, `ledger` path.
 
 ---
