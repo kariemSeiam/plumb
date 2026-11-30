@@ -109,7 +109,7 @@ Each agent runs as a separate `plumb wrap` process on its assigned port. Fleet `
 
 Hits `/health` on every agent port and prints a summary table.
 
-```
+```text
 id        port   status   adapter    tier   mode        agentAlive
 pi        3001   ok       pi         1      persistent  true
 wolfy     3007   ok       wolfy      1      persistent  true
@@ -158,7 +158,7 @@ If `VAR` is not set in the environment, the literal string `${VAR}` is passed th
 
 Service files live in `systemd/`. One file per agent.
 
-```
+```text
 systemd/plumb-pi.service
 systemd/plumb-claude.service
 systemd/plumb-cursor.service
@@ -170,7 +170,8 @@ systemd/plumb-wolfy.service
 Cutover procedure: `systemd/CUTOVER.md`.
 
 Each service runs:
-```
+
+```text
 ExecStart=/usr/local/bin/plumb wrap <cli> --port <n>
 ```
 
@@ -181,16 +182,19 @@ For persistent agents (Pi, Wolfy), `Restart=on-failure` in the unit file handles
 ## Upgrading
 
 **Single agent (zero downtime for others):**
+
 ```bash
 systemctl restart plumb-cursor
 ```
 
 **Full fleet:**
+
 ```bash
 systemctl restart plumb-pi plumb-claude plumb-cursor plumb-opencode plumb-venom plumb-wolfy
 ```
 
 **Verify after restart:**
+
 ```bash
 plumb fleet status
 # or:
