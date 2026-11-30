@@ -14,6 +14,8 @@ export interface FleetAgent {
   cli: string;
   /** HTTP port for this agent's A2A server. */
   port: number;
+  /** Address to bind to — non-loopback requires apiKey. Default 127.0.0.1. */
+  host?: string;
   /** Oneshot (process-per-task) or persistent (single long-running process). */
   mode?: 'oneshot' | 'persistent';
   /** Working directory override. */
@@ -105,6 +107,7 @@ export function loadFleetConfig(path?: string): FleetConfig | null {
       id: a.id as string,
       cli: a.cli as string,
       port,
+      host: a.host as string | undefined,
       mode: (a.mode as 'oneshot' | 'persistent') ?? undefined,
       workdir: a.workdir as string | undefined,
       timeout: typeof a.timeout === 'number' ? a.timeout : undefined,

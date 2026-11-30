@@ -18,6 +18,8 @@ agents:
   - id: <string>         # required. Stable identifier. Used in logs and ledger.
     cli: <string>        # required. CLI command (same as `plumb wrap <cli>`).
     port: <number>       # required. 1–65535. Must be unique across agents.
+    host: <string>       # optional. Bind address. Default: 127.0.0.1. Non-loopback
+                          # (e.g. 0.0.0.0, ::) requires apiKey, or `fleet up` refuses to start.
     mode: oneshot        # optional. 'oneshot' | 'persistent'. Default: auto-detected.
     name: <string>       # optional. Display name override for agent card.
     timeout: <number>    # optional. Task timeout in seconds. Default: 300.
