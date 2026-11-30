@@ -11,6 +11,7 @@ import { createPlumbServer } from './core/server.ts';
 import { detectAdapter, detectAll } from './adapters/registry.ts';
 import { loadFleetConfig, validateFleetConfig, agentToPlumbConfig, resolveConfigPath } from './config.ts';
 import { readAllRegistrations, findRegistration, writeRegistration, unregister } from './core/registry.ts';
+import { resolveBindHost } from './core/bind.ts';
 
 function readPackageVersion(): string {
   try {
@@ -179,8 +180,15 @@ fleet
       };
       const fleetServers: FleetServer[] = [];
       for (const agent of config.agents) {
+        const { host, refused } = resolveBindHost(agent.host, Boolean(agent.apiKey));
+        if (refused) {
+          log('error', 'refusing_non_loopback_without_key', { id: agent.id, host });
+          console.error(`Refusing to bind '${agent.id}' to ${host} without apiKey — a non-loopback bridge with no auth is reachable by anyone on the network.`);
+          process.exit(1);
+        }
+
         const adapter = detectAdapter(agent.cli);
-        log('info', 'fleet_spawning', { id: agent.id, cli: agent.cli, port: agent.port, adapter: adapter.id });
+        log('info', 'fleet_spawning', { id: agent.id, cli: agent.cli, port: agent.port, host, adapter: adapter.id });
 
         const { executor, setupApp } = createPlumbServer({
           ...agentToPlumbConfig(agent),
@@ -190,8 +198,8 @@ fleet
         const app = express();
         setupApp(app);
 
-        const server = app.listen(agent.port, () => {
-          log('info', 'fleet_agent_up', { id: agent.id, port: agent.port });
+        const server = app.listen(agent.port, host, () => {
+          log('info', 'fleet_agent_up', { id: agent.id, port: agent.port, host });
         });
 
         fleetServers.push({ id: agent.id, port: agent.port, executor, server });
@@ -266,9 +274,8 @@ program
       process.exit(1);
     }
 
-    const host = opts.host;
-    const isLoopback = host === '127.0.0.1' || host === 'localhost' || host === '::1';
-    if (!isLoopback && !opts.key) {
+    const { host, refused } = resolveBindHost(opts.host, Boolean(opts.key));
+    if (refused) {
       log('error', 'refusing_non_loopback_without_key', { host });
       console.error(`Refusing to bind to ${host} without --key — a non-loopback bridge with no auth is reachable by anyone on the network.`);
       process.exit(1);
