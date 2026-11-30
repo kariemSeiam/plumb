@@ -70,6 +70,8 @@ export interface PlumbConfig {
   apiKey?: string;
   /** Max A2A hop depth. Tasks exceeding this at admission are rejected. Default 4. */
   maxDepth?: number;
+  /** Idempotency dedup TTL in milliseconds. Default 60000 (60s). */
+  idempotencyTtlMs?: number;
   /** Max request body size in bytes. Default 10MB (10485760). */
   maxRequestBytes?: number;
   /** If true and no apiKey is set, reject all A2A requests. */

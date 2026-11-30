@@ -13,6 +13,19 @@ import { log } from './log.ts';
 /** Fang Post-Parse hook: transforms events after parseLine, before executor processes them. */
 export type FangPostParse = (events: AdapterEvent[], ctx: { taskId: string; adapterId: string }) => AdapterEvent[];
 
+/**
+ * One dedup slot. Scope is (callerIdentity, idempotencyKey) per SPEC.md, but a
+ * single Plumb instance has one caller identity (one apiKey) until multi-tenant
+ * auth exists, so the idempotencyKey alone is the effective map key.
+ */
+interface IdempotencyEntry {
+  taskId: string;
+  contextId: string;
+  expiresAt: number;
+  /** Set once the original task settles; undefined while still in flight. */
+  outcome?: { state: 'completed' | 'failed' | 'rejected'; text: string };
+}
+
 export class PlumbExecutor implements AgentExecutor {
   private pm = new ProcessManager();
   private persistent: PersistentProcess | null = null;
@@ -22,6 +35,8 @@ export class PlumbExecutor implements AgentExecutor {
   private contextByTaskId = new Map<string, string>();
   /** Active INK metadata per taskId. Bounded: entries deleted on task completion/failure/cancellation. */
   private inkByTaskId = new Map<string, TaskMetadata>();
+  /** Idempotency dedup table, keyed by idempotencyKey. Swept for expired entries on each lookup. */
+  private idempotency = new Map<string, IdempotencyEntry>();
 
   /** Per-adapter circuit breaker — protects against flapping agents. */
   readonly breaker: CircuitBreaker;
@@ -188,6 +203,22 @@ export class PlumbExecutor implements AgentExecutor {
     // (done AFTER budget calc so budget uses the original origin time)
     ink.senderUnixMs = inboundUnixMs;
 
+    // ─── Idempotency dedup ──────────────────────────────────────────────────
+    // A duplicate send with the same key, while the original is still within
+    // TTL, replays the existing taskId/outcome instead of running again
+    // (SPEC.md:259 — "no queue").
+    if (ink.idempotencyKey !== undefined) {
+      this.sweepIdempotency();
+      const dup = this.idempotency.get(ink.idempotencyKey);
+      if (dup) {
+        this.inkByTaskId.delete(taskId);
+        this.replayIdempotent(dup, bus);
+        return;
+      }
+      const ttl = this.config.idempotencyTtlMs ?? 60_000;
+      this.idempotency.set(ink.idempotencyKey, { taskId, contextId, expiresAt: Date.now() + ttl });
+    }
+
     this.ledger.append({
       type: 'task_submitted',
       taskId,
@@ -220,6 +251,7 @@ export class PlumbExecutor implements AgentExecutor {
     timer: ReturnType<typeof setTimeout>,
     resolve: () => void,
     cleanup: () => void,
+    idempotencyKey: string | undefined,
   ): void {
     // Fang Post-Parse: transform events before processing
     const events = this.fangHook
@@ -266,6 +298,7 @@ export class PlumbExecutor implements AgentExecutor {
         this.succeed(bus, taskId, contextId, accumulated.text || 'Done');
         bus.finished();
         this.breaker.recordSuccess();
+        this.settleIdempotency(idempotencyKey, 'completed', accumulated.text || 'Done');
         resolve();
       }
       if (ev.type === 'error') {
@@ -276,6 +309,7 @@ export class PlumbExecutor implements AgentExecutor {
         ledger.append({ type: 'task_failed', taskId, error: ev.message, timestamp: new Date().toISOString() });
         this.fail(bus, taskId, contextId, ev.message);
         bus.finished();
+        this.settleIdempotency(idempotencyKey, 'failed', ev.message);
         resolve();
       }
     }
@@ -316,6 +350,7 @@ export class PlumbExecutor implements AgentExecutor {
         ledger.append({ type: 'task_failed', taskId, error: `timed out after ${timeout}s`, timestamp: new Date().toISOString(), ink });
         this.fail(bus, taskId, contextId, `Task timed out after ${timeout}s`);
         bus.finished();
+        this.settleIdempotency(ink?.idempotencyKey, 'failed', `Task timed out after ${timeout}s`);
         resolve();
       }, timeout * 1000);
 
@@ -328,7 +363,7 @@ export class PlumbExecutor implements AgentExecutor {
             const events = adapter.parseLine(line);
             this.handleEvents(events, accumulated, settled, taskId, contextId, ledger, bus, timer, resolve, () => {
               this.contextByTaskId.delete(taskId);
-            });
+            }, ink?.idempotencyKey);
           },
           onError: (text) => {
             ledger.append({ type: 'log', taskId, level: 'error', text, timestamp: new Date().toISOString() });
@@ -347,11 +382,13 @@ export class PlumbExecutor implements AgentExecutor {
               this.breaker.recordSuccess();
               ledger.append({ type: 'task_completed', taskId, timestamp: new Date().toISOString(), ink });
               this.succeed(bus, taskId, contextId, accumulated.text || '(no output)');
+              this.settleIdempotency(ink?.idempotencyKey, 'completed', accumulated.text || '(no output)');
             } else {
               this.breaker.recordFailure('CLI_RUNTIME_ERROR');
               const errMsg = `Process exited with code ${code}`;
               ledger.append({ type: 'task_failed', taskId, error: errMsg, timestamp: new Date().toISOString(), ink });
               this.fail(bus, taskId, contextId, errMsg);
+              this.settleIdempotency(ink?.idempotencyKey, 'failed', errMsg);
             }
             bus.finished();
             resolve();
@@ -424,6 +461,7 @@ export class PlumbExecutor implements AgentExecutor {
         ledger.append({ type: 'task_failed', taskId, error: `timed out after ${timeout}s`, timestamp: new Date().toISOString(), ink });
         this.fail(bus, taskId, contextId, `Task timed out after ${timeout}s`);
         bus.finished();
+        this.settleIdempotency(ink?.idempotencyKey, 'failed', `Task timed out after ${timeout}s`);
         resolve();
       }, timeout * 1000);
 
@@ -433,7 +471,7 @@ export class PlumbExecutor implements AgentExecutor {
         this.handleEvents(events, accumulated, settled, taskId, contextId, ledger, bus, timer, resolve, () => {
           this.contextByTaskId.delete(taskId);
           this.persistent?.removeLineHandler(taskId);
-        });
+        }, ink?.idempotencyKey);
 
       });
 
@@ -459,6 +497,9 @@ export class PlumbExecutor implements AgentExecutor {
     this.contextByTaskId.delete(taskId);
     const ink = this.inkByTaskId.get(taskId);
     this.inkByTaskId.delete(taskId);
+    // Cancelled runs did no work worth replaying — drop the dedup slot so a
+    // retry with the same key gets a fresh run instead of a cancelled echo.
+    if (ink?.idempotencyKey !== undefined) this.idempotency.delete(ink.idempotencyKey);
     this.ledger.append({ type: 'task_cancelled', taskId, timestamp: new Date().toISOString(), ink });
     bus.publish({
       kind: 'status-update', taskId, contextId, final: true,
@@ -474,6 +515,7 @@ export class PlumbExecutor implements AgentExecutor {
   async shutdown(): Promise<void> {
     this.contextByTaskId.clear();
     this.inkByTaskId.clear();
+    this.idempotency.clear();
     await this.pm.killAll();
     if (this.persistent) {
       await this.persistent.kill();
@@ -519,6 +561,42 @@ export class PlumbExecutor implements AgentExecutor {
         timestamp: new Date().toISOString(),
       },
     });
+  }
+
+  /** Drop expired dedup entries so the table doesn't grow unbounded. */
+  private sweepIdempotency(): void {
+    const now = Date.now();
+    for (const [key, entry] of this.idempotency) {
+      if (entry.expiresAt <= now) this.idempotency.delete(key);
+    }
+  }
+
+  /** Record a settled outcome for a dedup entry, if one is tracked for this key. */
+  private settleIdempotency(key: string | undefined, state: 'completed' | 'failed' | 'rejected', text: string): void {
+    if (key === undefined) return;
+    const entry = this.idempotency.get(key);
+    if (entry) entry.outcome = { state, text };
+  }
+
+  /** Respond to a duplicate idempotent send without spawning a new adapter run. */
+  private replayIdempotent(dup: IdempotencyEntry, bus: ExecutionEventBus): void {
+    if (dup.outcome) {
+      bus.publish({
+        kind: 'status-update', taskId: dup.taskId, contextId: dup.contextId, final: true,
+        status: {
+          state: dup.outcome.state,
+          message: { kind: 'message', role: 'agent', messageId: randomUUID(), parts: [{ kind: 'text', text: dup.outcome.text }] },
+          timestamp: new Date().toISOString(),
+        },
+      });
+    } else {
+      bus.publish({
+        kind: 'task', id: dup.taskId, contextId: dup.contextId,
+        status: { state: 'working', timestamp: new Date().toISOString() },
+        history: [],
+      });
+    }
+    bus.finished();
   }
 
   /** Extract INK metadata from the A2A message metadata field. */
