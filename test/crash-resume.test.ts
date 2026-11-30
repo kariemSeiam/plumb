@@ -185,3 +185,51 @@ describe('scanForInterrupted — crosses midnight', () => {
     rmSync(dir, { recursive: true });
   });
 });
+
+describe('scanForInterrupted — lookback window cutoff', () => {
+  function dateDaysAgo(days: number): string {
+    return new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+  }
+
+  it('skips an open task in a ledger file older than the lookback window', () => {
+    const dir = tmpLedgerDir();
+    const stale = dateDaysAgo(8);
+    writeFileSync(
+      join(dir, `${stale}.jsonl`),
+      '{"type":"task_submitted","taskId":"old1"}\n{"type":"task_running","taskId":"old1"}\n',
+    );
+    const result = scanForInterrupted(dir);
+    expect(result.taskIds).not.toContain('old1');
+    expect(result.interruptedCount).toBe(0);
+    rmSync(dir, { recursive: true });
+  });
+
+  it('scans an open task in a ledger file within the lookback window', () => {
+    const dir = tmpLedgerDir();
+    const recent = dateDaysAgo(6);
+    writeFileSync(
+      join(dir, `${recent}.jsonl`),
+      '{"type":"task_submitted","taskId":"recent1"}\n{"type":"task_running","taskId":"recent1"}\n',
+    );
+    const result = scanForInterrupted(dir);
+    expect(result.taskIds).toEqual(['recent1']);
+    rmSync(dir, { recursive: true });
+  });
+
+  it('scans a stale file and a recent file together, keeping only the recent open task', () => {
+    const dir = tmpLedgerDir();
+    const stale = dateDaysAgo(9);
+    const recent = dateDaysAgo(2);
+    writeFileSync(
+      join(dir, `${stale}.jsonl`),
+      '{"type":"task_submitted","taskId":"old2"}\n{"type":"task_running","taskId":"old2"}\n',
+    );
+    writeFileSync(
+      join(dir, `${recent}.jsonl`),
+      '{"type":"task_submitted","taskId":"recent2"}\n{"type":"task_running","taskId":"recent2"}\n',
+    );
+    const result = scanForInterrupted(dir);
+    expect(result.taskIds).toEqual(['recent2']);
+    rmSync(dir, { recursive: true });
+  });
+});
