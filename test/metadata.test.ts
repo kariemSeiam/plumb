@@ -199,4 +199,61 @@ describe('INK Metadata', () => {
     const noInkEntries = submittedEntries.filter(e => !e.ink || Object.keys(e.ink as Record<string, unknown>).length === 0);
     expect(noInkEntries.length).toBeGreaterThan(0);
   });
+
+  it('dedupes a duplicate idempotencyKey into a single task_submitted entry', async () => {
+    const idempotencyKey = `idem-dup-${Date.now()}`;
+    const res1 = await sendTask({ idempotencyKey });
+    expect(res1.ok).toBe(true);
+    const res2 = await sendTask({ idempotencyKey });
+    expect(res2.ok).toBe(true);
+
+    await new Promise(r => setTimeout(r, 300));
+    const submitted = readLedger().filter(e =>
+      e.type === 'task_submitted' && (e.ink as Record<string, unknown> | undefined)?.idempotencyKey === idempotencyKey
+    );
+    expect(submitted.length).toBe(1);
+  });
+
+  it('replays the original taskId and result for a duplicate idempotencyKey', async () => {
+    const idempotencyKey = `idem-replay-${Date.now()}`;
+    const res1 = await sendTask({ idempotencyKey }, 'first send');
+    expect(res1.ok).toBe(true);
+    await new Promise(r => setTimeout(r, 300));
+
+    const submitted = readLedger().find(e =>
+      e.type === 'task_submitted' && (e.ink as Record<string, unknown> | undefined)?.idempotencyKey === idempotencyKey
+    ) as Record<string, unknown> | undefined;
+    expect(submitted).toBeDefined();
+    const originalTaskId = submitted!.taskId as string;
+
+    const res2 = await sendTask({ idempotencyKey }, 'first send');
+    expect(res2.ok).toBe(true);
+    const data2 = await res2.json() as {
+      result?: { id?: string; status?: { state?: string; message?: { parts?: Array<{ text?: string }> } } };
+    };
+    expect(data2.result?.id).toBe(originalTaskId);
+    expect(data2.result?.status?.state).toBe('completed');
+    expect(data2.result?.status?.message?.parts?.[0]?.text).toBe('first send\n');
+
+    // The replay must not have spawned a second run.
+    await new Promise(r => setTimeout(r, 300));
+    const submittedAfter = readLedger().filter(e =>
+      e.type === 'task_submitted' && (e.ink as Record<string, unknown> | undefined)?.idempotencyKey === idempotencyKey
+    );
+    expect(submittedAfter.length).toBe(1);
+  });
+
+  it('does not dedupe distinct idempotencyKeys', async () => {
+    const keyA = `idem-distinct-a-${Date.now()}`;
+    const keyB = `idem-distinct-b-${Date.now()}`;
+    await sendTask({ idempotencyKey: keyA });
+    await sendTask({ idempotencyKey: keyB });
+
+    await new Promise(r => setTimeout(r, 300));
+    const entries = readLedger().filter(e => e.type === 'task_submitted');
+    const subA = entries.filter(e => (e.ink as Record<string, unknown> | undefined)?.idempotencyKey === keyA);
+    const subB = entries.filter(e => (e.ink as Record<string, unknown> | undefined)?.idempotencyKey === keyB);
+    expect(subA.length).toBe(1);
+    expect(subB.length).toBe(1);
+  });
 });
