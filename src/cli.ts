@@ -244,6 +244,8 @@ program
   .command('wrap <cli>')
   .description('Wrap a CLI agent as an A2A server')
   .option('-p, --port <number>', 'Port to listen on', '3001')
+  .option('--host <host>', 'Address to bind to — non-loopback requires --key', '127.0.0.1')
+  .option('--allow-origin <origin>', 'Allow this Origin for /a2a requests (repeatable)', (val: string, prev: string[]) => [...prev, val], [] as string[])
   .option('--name <name>', 'Agent name override')
   .option('--workdir <dir>', 'Working directory for the CLI agent')
   .option('--timeout <seconds>', 'Task timeout in seconds', '300')
@@ -251,6 +253,8 @@ program
   .option('--deny', 'Deny all requests when no --key is set (secure-by-default)')
   .action((cli: string, opts: {
     port: string;
+    host: string;
+    allowOrigin: string[];
     name?: string;
     workdir?: string;
     timeout: string;
@@ -259,6 +263,14 @@ program
     const port = parseInt(opts.port, 10);
     if (isNaN(port) || port < 1 || port > 65535) {
       log('error', 'invalid_port', { port: opts.port });
+      process.exit(1);
+    }
+
+    const host = opts.host;
+    const isLoopback = host === '127.0.0.1' || host === 'localhost' || host === '::1';
+    if (!isLoopback && !opts.key) {
+      log('error', 'refusing_non_loopback_without_key', { host });
+      console.error(`Refusing to bind to ${host} without --key — a non-loopback bridge with no auth is reachable by anyone on the network.`);
       process.exit(1);
     }
 
@@ -281,14 +293,16 @@ program
       taskTimeout: parseInt(opts.timeout, 10),
       apiKey: opts.key,
       denyWithoutKey: (opts as Record<string, unknown>).deny === true,
+      allowedOrigins: opts.allowOrigin,
     });
 
     const app = express();
     setupApp(app);
 
-    const server = app.listen(port, () => {
+    const server = app.listen(port, host, () => {
       log('info', 'plumb_listening', {
         port,
+        host,
         adapter: adapter.id,
         mode: adapter.mode,
         endpoints: {
