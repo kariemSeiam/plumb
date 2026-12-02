@@ -18,7 +18,7 @@ import { PlumbExecutor } from './executor.ts';
 import { PlumbTaskStore } from './task-store.ts';
 import { writeRegistration } from './registry.ts';
 import { GuardedPushStore, GuardedPushSender } from './push-guard.ts';
-import { a2aVersionMiddleware, SUPPORTED_VERSIONS } from './a2a-v1.ts';
+import { a2aVersionMiddleware, jsonRpcParseErrorMiddleware, messageIdMiddleware, SUPPORTED_VERSIONS } from './a2a-v1.ts';
 import { scanForInterrupted, writeInterruptedEvents } from './crash-resume.ts';
 import { log } from './log.ts';
 
@@ -142,6 +142,9 @@ export function createPlumbServer(config: PlumbConfig & { adapter: AgentAdapter 
     registryName: name,
     setupApp: (app: express.Express) => {
       app.use(express.json({ limit: `${config.maxRequestBytes ?? 10_485_760}` })); // Default 10MB
+      // Scoped to /a2a/jsonrpc: a malformed body here answers -32700 in the body, not Express's
+      // default HTML error page. REST and every other path keep Express's defaults.
+      app.use('/a2a/jsonrpc', jsonRpcParseErrorMiddleware());
 
       // Public — Agent Card and health MUST be unauthenticated (A2A spec)
       app.use('/.well-known/agent-card.json', agentCardHandler({ agentCardProvider: requestHandler }));
@@ -213,6 +216,7 @@ export function createPlumbServer(config: PlumbConfig & { adapter: AgentAdapter 
       const userBuilder = async (req: Request): Promise<User> =>
         deriveCallerUser(config.apiKey, req.headers.authorization);
       app.use('/a2a/jsonrpc', a2aVersionMiddleware(taskStore));
+      app.use('/a2a/jsonrpc', messageIdMiddleware());
       app.use('/a2a/jsonrpc', jsonRpcHandler({ requestHandler, userBuilder }));
       app.use('/a2a/rest', restHandler({ requestHandler, userBuilder }));
     },
