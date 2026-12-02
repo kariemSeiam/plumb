@@ -51,7 +51,8 @@ Both agents share these models. VENOM routes by task.
 ## Orchestration Patterns
 
 ### Pattern 1: Build Wave (WELD leads)
-```
+
+```text
 VENOM → Cursor (deepseek-v4-pro): "Implement X"
   ↓ result
 VENOM → Cursor (glm-5.1): "Review X for correctness, security, architecture"
@@ -60,7 +61,8 @@ VENOM → Cursor (deepseek-v4-pro): "Fix issues found"
 ```
 
 ### Pattern 2: Deep Research (DIG leads)
-```
+
+```text
 VENOM → Wolfy (kimi-k2.6): "Go to bedrock on X. Why does this work? What's missing?"
   ↓ analysis
 VENOM → Wolfy (deepseek-v4-flash): "Scan all related files for X pattern"
@@ -69,7 +71,8 @@ VENOM synthesizes → decision
 ```
 
 ### Pattern 3: Evolution Cycle (hourly cron)
-```
+
+```text
 tg-cron → VENOM reads intent queue
   → Wolfy (kimi-k2.6): "Analyze current Plumb state. What's the +0.5 improvement?"
   ↓ analysis
@@ -81,7 +84,8 @@ tg-cron → VENOM reads intent queue
 ```
 
 ### Pattern 4: Emergency Fix (MEND leads)
-```
+
+```text
 VENOM → Cursor (deepseek-v4-pro): "Fix X. Root cause. Not symptoms."
   ↓ fix
 VENOM → Cursor (glm-5.1): "Verify fix. Check for regressions."
@@ -124,6 +128,7 @@ If Wolfy crashes mid-task: all active handlers receive the crash error, task fai
 ## Plumb A2A Dispatch Format
 
 ### To Wolfy (persistent, port 3007)
+
 ```json
 {
   "jsonrpc": "2.0",
@@ -140,6 +145,7 @@ If Wolfy crashes mid-task: all active handlers receive the crash error, task fai
 ```
 
 ### To Cursor (oneshot, port 3003)
+
 ```json
 {
   "jsonrpc": "2.0",
