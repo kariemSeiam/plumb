@@ -10,7 +10,7 @@ import { PlumbExecutor } from '../src/core/executor.ts';
 import { Ledger } from '../src/core/ledger.ts';
 import { GenericAdapter } from '../src/adapters/generic.ts';
 import { deriveCallerUser } from '../src/core/server.ts';
-import type { PlumbConfig } from '../src/types.ts';
+import type { PlumbConfig, AdapterEvent } from '../src/types.ts';
 
 const PORT = 9110;
 const BASE_URL = `http://localhost:${PORT}`;
@@ -390,8 +390,9 @@ describe('Idempotency dedup (unit)', () => {
     const taskIdB = `tB-${idempotencyKey}`;
     const doneB = executor.execute(fakeCtx({ taskId: taskIdB, contextId: 'cB', idempotencyKey }), fakeBus().bus);
 
-    // Past A's SIGKILL deadline — A's onExit has fired — but well before B's own 0.3s sleep ends.
-    await new Promise(r => setTimeout(r, 150));
+    // Wait for A's own onExit to actually fire, rather than hoping a fixed sleep
+    // was long enough on this machine — B's own 0.3s sleep is still running.
+    await doneA;
 
     const { bus: busDup, events: eventsDup } = fakeBus();
     await executor.execute(fakeCtx({ taskId: `dup-${idempotencyKey}`, contextId: 'cDup', idempotencyKey }), busDup);
@@ -424,6 +425,66 @@ describe('Idempotency dedup (unit)', () => {
     // Both got their own task_submitted entry — the retry was fresh, not deduped against the cancelled run.
     expect(idempotencySubmits(idempotencyKey).map(e => e.taskId)).toEqual([taskIdA, taskIdB]);
   }, 10_000);
+
+  it('cancel settled: a cancel arriving after a handleEvents completion must not reopen the replay slot', async () => {
+    // pi/opencode/wolfy settle through handleEvents (status: completed from parseLine),
+    // not through process onExit. Reproduce that path with a CLI that prints one
+    // line and exits, paired with an adapter that turns it into a completed status.
+    class CompletingAdapter extends GenericAdapter {
+      parseLine(line: string): AdapterEvent[] {
+        if (!line.trim()) return [];
+        return [{ type: 'text-delta', text: line.trim() + '\n' }, { type: 'status', state: 'completed' }];
+      }
+    }
+    const idempotencyKey = `idem-cancel-settled-${Date.now()}`;
+    const cli = "sh -c 'echo settled'";
+    const executor = new PlumbExecutor(
+      new CompletingAdapter(cli),
+      { cli, port: 0, taskTimeout: 300, idempotencyTtlMs: 60_000 },
+      new Ledger(),
+    );
+
+    const taskIdA = `tA-${idempotencyKey}`;
+    await executor.execute(fakeCtx({ taskId: taskIdA, contextId: 'cA', idempotencyKey }), fakeBus().bus);
+    // A has already settled with a completed outcome via handleEvents.
+
+    await executor.cancelTask(taskIdA, fakeBus().bus);
+
+    const { bus: busDup, events: eventsDup } = fakeBus();
+    await executor.execute(fakeCtx({ taskId: `dup-${idempotencyKey}`, contextId: 'cDup', idempotencyKey }), busDup);
+    const replay = eventsDup.find(e => e.kind === 'status-update') as
+      { taskId?: string; status?: { state?: string } } | undefined;
+    expect(replay?.taskId).toBe(taskIdA); // replayed A's settled outcome
+    expect(replay?.status?.state).toBe('completed'); // not re-run as failed/rejected
+
+    await executor.shutdown();
+    expect(idempotencySubmits(idempotencyKey).length).toBe(1); // no second task_submitted entry
+  }, 10_000);
+
+  it('throws before the timer arms — ink and identity maps are cleared, not left stuck', async () => {
+    class ThrowingAdapter extends GenericAdapter {
+      buildArgs(): string[] {
+        throw new Error('boom: cannot build args');
+      }
+    }
+    const idempotencyKey = `idem-throw-maps-${Date.now()}`;
+    const config: PlumbConfig = { cli: 'cat', port: 0, taskTimeout: 300, idempotencyTtlMs: 60_000 };
+    const executor = new PlumbExecutor(new ThrowingAdapter('cat'), config, new Ledger());
+    const taskId = `t1-${idempotencyKey}`;
+
+    await expect(
+      executor.execute(fakeCtx({ taskId, contextId: 'c1', idempotencyKey }), fakeBus().bus),
+    ).rejects.toThrow();
+
+    const internal = executor as unknown as {
+      inkByTaskId: Map<string, unknown>;
+      identityByTaskId: Map<string, unknown>;
+    };
+    expect(internal.inkByTaskId.has(taskId)).toBe(false);
+    expect(internal.identityByTaskId.has(taskId)).toBe(false);
+
+    await executor.shutdown();
+  });
 
   it('throws before the timer arms — idempotency entry is removed, not left stuck', async () => {
     class ThrowingAdapter extends GenericAdapter {
