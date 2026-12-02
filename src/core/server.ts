@@ -2,15 +2,15 @@
 // Express + @a2a-js/sdk. Agent Card. JSON-RPC. REST. Health.
 // Derived from prior bridge layout: Plumb naming, ledger injection, no vendor IDE coupling.
 
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import type { Request, Response, NextFunction } from 'express';
 import express from 'express';
 import { DefaultRequestHandler, InMemoryPushNotificationStore, DefaultPushNotificationSender } from '@a2a-js/sdk/server';
+import type { User } from '@a2a-js/sdk/server';
 import {
   agentCardHandler,
   jsonRpcHandler,
   restHandler,
-  UserBuilder,
 } from '@a2a-js/sdk/server/express';
 import type { AgentAdapter, PlumbConfig } from '../types.ts';
 import { Ledger } from './ledger.ts';
@@ -193,10 +193,17 @@ export function createPlumbServer(config: PlumbConfig & { adapter: AgentAdapter 
         next();
       });
 
-      // A2A endpoints
+      // A2A endpoints — userBuilder derives callerIdentity for idempotency scoping
+      // (SPEC.md: sha256 of the presented bearer token, or 'anon' with no apiKey).
+      const userBuilder = async (req: Request): Promise<User> => {
+        if (!config.apiKey) return { isAuthenticated: false, userName: 'anon' };
+        const header = req.headers.authorization ?? '';
+        const token = header.startsWith('Bearer ') ? header.slice('Bearer '.length) : header;
+        return { isAuthenticated: true, userName: createHash('sha256').update(token).digest('hex') };
+      };
       app.use('/a2a/jsonrpc', a2aVersionMiddleware(taskStore));
-      app.use('/a2a/jsonrpc', jsonRpcHandler({ requestHandler, userBuilder: UserBuilder.noAuthentication }));
-      app.use('/a2a/rest', restHandler({ requestHandler, userBuilder: UserBuilder.noAuthentication }));
+      app.use('/a2a/jsonrpc', jsonRpcHandler({ requestHandler, userBuilder }));
+      app.use('/a2a/rest', restHandler({ requestHandler, userBuilder }));
     },
   };
 }
