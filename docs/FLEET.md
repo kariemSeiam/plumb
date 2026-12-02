@@ -43,13 +43,13 @@ agents:
   - id: pi
     cli: pi
     port: 3001
-    mode: persistent
+    mode: oneshot
     timeout: 600
 
   - id: wolfy
     cli: wolfy
     port: 3007
-    mode: persistent
+    mode: oneshot
     timeout: 600
     name: "Wolfy"
     env:
@@ -111,8 +111,8 @@ Hits `/health` on every agent port and prints a summary table.
 
 ```text
 id        port   status   adapter    tier   mode        agentAlive
-pi        3001   ok       pi         1      persistent  true
-wolfy     3007   ok       wolfy      1      persistent  true
+pi        3001   ok       pi         1      oneshot     —
+wolfy     3007   ok       wolfy      1      oneshot     —
 claude    3000   ok       claude     1      oneshot     —
 cursor    3003   ok       cursor     1      oneshot     —
 opencode  3002   error    —          —      —           —
@@ -129,12 +129,12 @@ Conventional assignments. Not enforced — pick any available port.
 | Port | Agent | Mode |
 |------|-------|------|
 | 3000 | Claude | oneshot |
-| 3001 | Pi | persistent |
+| 3001 | Pi | oneshot |
 | 3002 | OpenCode | oneshot |
 | 3003 | Cursor | oneshot |
 | 3004 | VENOM | oneshot |
 | 3005 | Generic | oneshot |
-| 3007 | Wolfy | persistent |
+| 3007 | Wolfy | oneshot |
 
 ---
 
@@ -175,7 +175,7 @@ Each service runs:
 ExecStart=/usr/local/bin/plumb wrap <cli> --port <n>
 ```
 
-For persistent agents (Pi, Wolfy), `Restart=on-failure` in the unit file handles crashes. Plumb itself does not auto-restart persistent processes across service restarts — each `plumb wrap` start spawns fresh.
+Pi and Wolfy run one subprocess per task today, same as every other adapter. `Restart=on-failure` in the unit file handles a crashed `plumb wrap` process.
 
 ---
 

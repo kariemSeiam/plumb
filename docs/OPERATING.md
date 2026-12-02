@@ -38,7 +38,7 @@ agents:
   - id: wolfy
     cli: wolfy
     port: 3007
-    mode: persistent
+    mode: oneshot
     env:
       PI_CODING_AGENT_DIR: /opt/wolfy-data/agent
 ```
@@ -64,8 +64,8 @@ curl -s http://localhost:3001/health | jq .
   "status": "ok",
   "adapter": "pi",
   "tier": 1,
-  "mode": "persistent",
-  "agentAlive": true
+  "mode": "oneshot",
+  "agentAlive": null
 }
 ```
 
@@ -86,12 +86,12 @@ curl -s http://localhost:3001/health | jq .
 | Port | Agent | Mode | Tier |
 |------|-------|------|------|
 | 3000 | Claude | oneshot | 1 |
-| 3001 | Pi | persistent | 1 |
+| 3001 | Pi | oneshot | 1 |
 | 3002 | OpenCode | oneshot | 2 |
 | 3003 | Cursor | oneshot | 1 |
 | 3004 | VENOM | oneshot | 3 |
 | 3005 | Generic | oneshot | 3 |
-| 3007 | Wolfy | persistent | 1 |
+| 3007 | Wolfy | oneshot | 1 |
 
 ---
 
@@ -169,7 +169,7 @@ systemctl status plumb-*
 
 Cutover from Fang to Plumb: `systemd/CUTOVER.md`.
 
-For persistent agents (Pi, Wolfy): add `Restart=on-failure` to the systemd unit. Plumb re-spawns the subprocess internally on crash, but if Plumb itself crashes, systemd handles the restart.
+Pi and Wolfy run one subprocess per task today, same as every other adapter. Add `Restart=on-failure` to the systemd unit for `plumb wrap` itself.
 
 ---
 

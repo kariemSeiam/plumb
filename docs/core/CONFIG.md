@@ -18,7 +18,7 @@ agents:
   pi:
     cli: "pi --mode rpc"
     port: 3001
-    mode: persistent
+    mode: oneshot
     tier: 1
     workdir: "/home/user/project"
     timeout: 600

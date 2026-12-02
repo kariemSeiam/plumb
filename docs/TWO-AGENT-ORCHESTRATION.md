@@ -99,7 +99,7 @@ agents:
   - id: wolfy
     cli: wolfy
     port: 3007
-    mode: persistent
+    mode: oneshot
     timeout: 600
     env:
       PI_CODING_AGENT_DIR: /opt/wolfy-data/agent
