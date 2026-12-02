@@ -126,7 +126,7 @@ for oneshot agents it kills the child process.
 Plumb does not think, decide or remember. It moves bytes between processes and records what happened.
 No dashboard (health is `200` or not), no orchestration (you route, plumb carries),
 no hosted service, no plugin marketplace. Small enough to read in an afternoon:
-`bun test` runs 206 tests in about 30 seconds.
+`bun test` runs 207 tests in about 30 seconds.
 
 ## Next
 

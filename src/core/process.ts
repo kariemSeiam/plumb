@@ -66,6 +66,11 @@ export class ProcessManager {
     });
     this.processes.set(taskId, proc);
     log('info', 'process_spawned', { taskId, cmd, pid: proc.pid });
+    // An agent that exits before reading its prompt breaks the pipe; without a listener
+    // the EPIPE becomes an uncaught exception and takes the whole server down.
+    proc.stdin!.on('error', (err) => {
+      log('warn', 'stdin_error', { taskId, error: err.message });
+    });
 
     const detach = attachJsonlReader(proc.stdout!, handlers.onLine);
     this.cleanups.set(taskId, detach);
