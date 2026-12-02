@@ -27,8 +27,11 @@ export function extractSendOutput(result: Record<string, unknown> | undefined): 
   if (!result) return { text: '', isFailure: false, matched: false };
 
   if (Array.isArray(result.parts)) {
-    // message-kind: result.parts[{kind, text}]
-    return { text: extractTextParts(result.parts, true), isFailure: false, matched: true };
+    // message-kind: result.parts[{kind, text}]. A reply made only of file/data
+    // parts has no text part at all — fall back to the raw envelope rather
+    // than printing a blank line for output that was never text.
+    const hasTextPart = result.parts.some((part) => (part as Record<string, unknown>).kind === 'text');
+    return { text: extractTextParts(result.parts, true), isFailure: false, matched: hasTextPart };
   }
 
   const status = result.status as Record<string, unknown> | undefined;

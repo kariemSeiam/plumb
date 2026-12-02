@@ -61,6 +61,16 @@ describe('extractSendOutput', () => {
     expect(extractSendOutput(result)).toEqual({ text: '', isFailure: false, matched: true });
   });
 
+  it('marks a message-kind result with only a file part as unmatched, not a blank line', () => {
+    const result = { kind: 'message', parts: [{ kind: 'file', file: { uri: 'https://example.test/out.png' } }] };
+    expect(extractSendOutput(result)).toEqual({ text: '', isFailure: false, matched: false });
+  });
+
+  it('marks a message-kind result with only a data part as unmatched, not a blank line', () => {
+    const result = { kind: 'message', parts: [{ kind: 'data', data: { answer: 42 } }] };
+    expect(extractSendOutput(result)).toEqual({ text: '', isFailure: false, matched: false });
+  });
+
   it('reads the task-kind artifacts shape unchanged', () => {
     const result = {
       kind: 'task',
@@ -126,5 +136,66 @@ describe('plumb send against a failing agent (end-to-end)', () => {
 
     expect(code).toBe(0);
     expect(stdout).toContain('hello there');
+  }, 15_000);
+});
+
+// A plain JSON-RPC stub standing in for a non-plumb A2A peer: `plumb send --url`
+// can hit any server that speaks the protocol, and extractSendOutput/cli.ts
+// must cope with shapes a Plumb server itself never produces (file/data-only
+// message, a task already in a terminal 'canceled' state).
+function mockA2AServer(port: number, result: Record<string, unknown>): Server {
+  const app = express();
+  app.use(express.json());
+  app.post('/a2a/jsonrpc', (_req, res) => {
+    res.json({ jsonrpc: '2.0', result });
+  });
+  return app.listen(port);
+}
+
+describe('plumb send against an arbitrary A2A peer (end-to-end)', () => {
+  let http: Server | undefined;
+
+  afterEach(() => {
+    http?.close();
+    http = undefined;
+  });
+
+  it('prints exactly one blank line on stdout with exit 0 for an empty text reply', async () => {
+    const port = 9861;
+    http = mockA2AServer(port, { kind: 'message', parts: [{ kind: 'text', text: '' }] });
+
+    const { code, stdout } = await runSend(port, 'hi');
+
+    expect(code).toBe(0);
+    expect(stdout).toBe('\n');
+  }, 15_000);
+
+  it('prints "Task cancelled." on stderr and exits non-zero for a canceled task', async () => {
+    const port = 9862;
+    http = mockA2AServer(port, {
+      kind: 'task',
+      id: 't1',
+      status: {
+        state: 'canceled',
+        message: { kind: 'message', role: 'agent', parts: [{ kind: 'text', text: 'Task cancelled.' }] },
+      },
+    });
+
+    const { code, stdout, stderr } = await runSend(port, 'hi');
+
+    expect(code).not.toBe(0);
+    expect(stderr).toContain('Task cancelled.');
+    expect(stdout).not.toContain('Task cancelled.');
+  }, 15_000);
+
+  it('prints the raw envelope for a reply made only of file/data parts', async () => {
+    const port = 9863;
+    const result = { kind: 'message', parts: [{ kind: 'file', file: { uri: 'https://example.test/out.png' } }] };
+    http = mockA2AServer(port, result);
+
+    const { code, stdout } = await runSend(port, 'hi');
+
+    expect(code).toBe(0);
+    expect(JSON.parse(stdout)).toEqual({ jsonrpc: '2.0', result });
   }, 15_000);
 });
