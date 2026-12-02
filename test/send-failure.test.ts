@@ -26,7 +26,7 @@ describe('extractSendOutput', () => {
         },
       },
     };
-    expect(extractSendOutput(result)).toEqual({ text: 'Process exited with code 3', isFailure: true });
+    expect(extractSendOutput(result)).toEqual({ text: 'Process exited with code 3', isFailure: true, matched: true });
   });
 
   it('reads the rejected state the same way as failed', () => {
@@ -37,12 +37,28 @@ describe('extractSendOutput', () => {
         message: { parts: [{ kind: 'text', text: 'No message text provided.' }] },
       },
     };
-    expect(extractSendOutput(result)).toEqual({ text: 'No message text provided.', isFailure: true });
+    expect(extractSendOutput(result)).toEqual({ text: 'No message text provided.', isFailure: true, matched: true });
+  });
+
+  it('reads the canceled state the same way as failed (cancelTask\'s final status-update)', () => {
+    const result = {
+      kind: 'task',
+      status: {
+        state: 'canceled',
+        message: { parts: [{ kind: 'text', text: 'Task cancelled.' }] },
+      },
+    };
+    expect(extractSendOutput(result)).toEqual({ text: 'Task cancelled.', isFailure: true, matched: true });
   });
 
   it('reads the message-kind success shape unchanged', () => {
     const result = { kind: 'message', parts: [{ kind: 'text', text: 'Hello' }] };
-    expect(extractSendOutput(result)).toEqual({ text: 'Hello', isFailure: false });
+    expect(extractSendOutput(result)).toEqual({ text: 'Hello', isFailure: false, matched: true });
+  });
+
+  it('marks a message-kind result with an empty text part as matched, not a raw envelope', () => {
+    const result = { kind: 'message', parts: [{ kind: 'text', text: '' }] };
+    expect(extractSendOutput(result)).toEqual({ text: '', isFailure: false, matched: true });
   });
 
   it('reads the task-kind artifacts shape unchanged', () => {
@@ -50,11 +66,11 @@ describe('extractSendOutput', () => {
       kind: 'task',
       status: { state: 'completed', artifacts: [{ parts: [{ text: 'artifact output' }] }] },
     };
-    expect(extractSendOutput(result)).toEqual({ text: 'artifact output', isFailure: false });
+    expect(extractSendOutput(result)).toEqual({ text: 'artifact output', isFailure: false, matched: true });
   });
 
-  it('returns empty, non-failure for an undefined result', () => {
-    expect(extractSendOutput(undefined)).toEqual({ text: '', isFailure: false });
+  it('returns empty, non-failure, unmatched for an undefined result', () => {
+    expect(extractSendOutput(undefined)).toEqual({ text: '', isFailure: false, matched: false });
   });
 });
 

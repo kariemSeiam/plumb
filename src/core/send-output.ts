@@ -6,8 +6,10 @@
 
 export interface SendOutput {
   text: string;
-  /** True when the result is a task that ended in 'failed' or 'rejected'. */
+  /** True when the result is a task that ended in 'failed', 'rejected' or 'canceled'. */
   isFailure: boolean;
+  /** True when the result matched a known shape; false means the caller should fall back to the raw envelope. */
+  matched: boolean;
 }
 
 function extractTextParts(parts: unknown[], requireTextKind: boolean): string {
@@ -22,21 +24,21 @@ function extractTextParts(parts: unknown[], requireTextKind: boolean): string {
 }
 
 export function extractSendOutput(result: Record<string, unknown> | undefined): SendOutput {
-  if (!result) return { text: '', isFailure: false };
+  if (!result) return { text: '', isFailure: false, matched: false };
 
   if (Array.isArray(result.parts)) {
     // message-kind: result.parts[{kind, text}]
-    return { text: extractTextParts(result.parts, true), isFailure: false };
+    return { text: extractTextParts(result.parts, true), isFailure: false, matched: true };
   }
 
   const status = result.status as Record<string, unknown> | undefined;
   if (status) {
     const state = status.state as string | undefined;
-    if (state === 'failed' || state === 'rejected') {
-      // task-kind, terminal failure: status.message.parts[{kind, text}]
+    if (state === 'failed' || state === 'rejected' || state === 'canceled') {
+      // task-kind, terminal failure/cancellation: status.message.parts[{kind, text}]
       const message = status.message as Record<string, unknown> | undefined;
       const text = Array.isArray(message?.parts) ? extractTextParts(message.parts, true) : '';
-      return { text, isFailure: true };
+      return { text, isFailure: true, matched: true };
     }
 
     // task-kind: result.status.artifacts[{parts:[{text}]}]
@@ -46,9 +48,9 @@ export function extractSendOutput(result: Record<string, unknown> | undefined): 
         const a = artifact as Record<string, unknown>;
         if (Array.isArray(a.parts)) parts.push(extractTextParts(a.parts, false));
       }
-      return { text: parts.join(''), isFailure: false };
+      return { text: parts.join(''), isFailure: false, matched: true };
     }
   }
 
-  return { text: '', isFailure: false };
+  return { text: '', isFailure: false, matched: false };
 }
