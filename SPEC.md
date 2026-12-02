@@ -256,8 +256,8 @@ See **`MANIFEST.yaml`** → `build_state` and `identity.version` (aligned with n
 | INK depth cap | Configurable via `PlumbConfig.maxDepth`, default 4. Counts A2A hops only |
 | Ledger replication | CRDT merge (HLC + UUID), not Raft — per-task monotonic writes commute |
 | Bulkhead | Fixed % in v0.2, WFQ with floors in v0.3 |
-| Idempotency TTL | Independent of budget. 60s default, configurable per adapter |
-| Idempotency scope | `(callerIdentity, idempotencyKey)` — not global |
+| Idempotency TTL | Independent of budget. 60s default, configurable per adapter. Counts from the moment the task settles, never from submit: an in-flight entry is not evicted, however long the task runs |
+| Idempotency scope | `(callerIdentity, idempotencyKey)` — not global. callerIdentity is the sha256 of the presented bearer token, or `anon` when no apiKey is set |
 | Idempotency concurrent | Duplicate mid-flight returns existing taskId immediately, no queue |
 | Request size limit | 10MB (`express.json({ limit: '10mb' })`) |
 

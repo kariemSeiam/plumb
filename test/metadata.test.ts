@@ -4,6 +4,11 @@
 import { describe, it, expect, beforeAll, afterAll } from 'bun:test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, rmSync, readFileSync } from 'node:fs';
+import { RequestContext, ServerCallContext, type ExecutionEventBus } from '@a2a-js/sdk/server';
+import { PlumbExecutor } from '../src/core/executor.ts';
+import { Ledger } from '../src/core/ledger.ts';
+import { GenericAdapter } from '../src/adapters/generic.ts';
+import type { PlumbConfig } from '../src/types.ts';
 
 const PORT = 9110;
 const BASE_URL = `http://localhost:${PORT}`;
@@ -255,5 +260,113 @@ describe('INK Metadata', () => {
     const subB = entries.filter(e => (e.ink as Record<string, unknown> | undefined)?.idempotencyKey === keyB);
     expect(subA.length).toBe(1);
     expect(subB.length).toBe(1);
+  });
+});
+
+// ─── Idempotency dedup — unit level ──────────────────────────────────────────
+// Drives PlumbExecutor directly (no HTTP, no subprocess) so TTL and settle
+// timing can be controlled precisely instead of waiting out the real default.
+
+function fakeBus(): { bus: ExecutionEventBus; events: Array<Record<string, unknown>> } {
+  const events: Array<Record<string, unknown>> = [];
+  const bus = {
+    publish(event: Record<string, unknown>) { events.push(event); },
+    on() { return bus; },
+    off() { return bus; },
+    once() { return bus; },
+    removeAllListeners() { return bus; },
+    finished() {},
+  } as unknown as ExecutionEventBus;
+  return { bus, events };
+}
+
+function fakeCtx(opts: { taskId: string; contextId: string; idempotencyKey: string; userName?: string }): RequestContext {
+  const userMessage = {
+    kind: 'message' as const,
+    messageId: `msg-${opts.taskId}`,
+    role: 'user' as const,
+    parts: [{ kind: 'text' as const, text: 'hi' }],
+    metadata: { idempotencyKey: opts.idempotencyKey },
+  };
+  const context = opts.userName !== undefined
+    ? new ServerCallContext(undefined, { isAuthenticated: true, userName: opts.userName })
+    : undefined;
+  return new RequestContext(userMessage, opts.taskId, opts.contextId, undefined, undefined, context);
+}
+
+function makeExecutor(cli: string, idempotencyTtlMs: number): PlumbExecutor {
+  const config: PlumbConfig = { cli, port: 0, taskTimeout: 300, idempotencyTtlMs };
+  return new PlumbExecutor(new GenericAdapter(cli), config, new Ledger());
+}
+
+function idempotencySubmits(idempotencyKey: string): Record<string, unknown>[] {
+  return readLedger().filter(e =>
+    e.type === 'task_submitted' && (e.ink as Record<string, unknown> | undefined)?.idempotencyKey === idempotencyKey
+  );
+}
+
+describe('Idempotency dedup (unit)', () => {
+  it('keeps an in-flight idempotencyKey entry alive past its TTL (no eviction before settle)', async () => {
+    const idempotencyKey = `idem-inflight-${Date.now()}`;
+    const executor = makeExecutor("sh -c 'sleep 0.4; cat'", 50); // TTL far shorter than the task's runtime
+    const taskId1 = `t1-${idempotencyKey}`;
+
+    const done1 = executor.execute(fakeCtx({ taskId: taskId1, contextId: 'c1', idempotencyKey }), fakeBus().bus);
+
+    await new Promise(r => setTimeout(r, 250)); // TTL (50ms) long expired; task is still mid-sleep
+
+    const { bus: bus2, events: events2 } = fakeBus();
+    await executor.execute(fakeCtx({ taskId: `t2-${idempotencyKey}`, contextId: 'c2', idempotencyKey }), bus2);
+    const taskEvent = events2.find(e => e.kind === 'task') as { id?: string } | undefined;
+    expect(taskEvent?.id).toBe(taskId1); // replayed the still-running original, not a new run
+
+    await done1;
+    await executor.shutdown();
+
+    expect(idempotencySubmits(idempotencyKey).length).toBe(1);
+  }, 10_000);
+
+  it('counts the idempotencyKey replay window from settle, not submit, and still expires it', async () => {
+    const idempotencyKey = `idem-settle-${Date.now()}`;
+    const executor = makeExecutor("sh -c 'sleep 0.3; cat'", 120); // TTL shorter than the run, longer than nothing
+    const taskId1 = `t1-${idempotencyKey}`;
+
+    await executor.execute(fakeCtx({ taskId: taskId1, contextId: 'c1', idempotencyKey }), fakeBus().bus);
+    // Settled ~300ms after submit — a submit-anchored 120ms TTL would already be
+    // long expired here. A settle-anchored window has just opened.
+
+    const { bus: bus2, events: events2 } = fakeBus();
+    await executor.execute(fakeCtx({ taskId: `t2-${idempotencyKey}`, contextId: 'c2', idempotencyKey }), bus2);
+    const replay = events2.find(e => e.kind === 'status-update') as { status?: { state?: string } } | undefined;
+    expect(replay?.status?.state).toBe('completed'); // replayed, not re-run
+
+    await new Promise(r => setTimeout(r, 250)); // past settle + 120ms TTL
+
+    const taskId3 = `t3-${idempotencyKey}`;
+    await executor.execute(fakeCtx({ taskId: taskId3, contextId: 'c3', idempotencyKey }), fakeBus().bus);
+    await executor.shutdown();
+
+    expect(idempotencySubmits(idempotencyKey).map(e => e.taskId)).toEqual([taskId1, taskId3]);
+  }, 10_000);
+
+  it('scopes a duplicate idempotencyKey by callerIdentity — different callers never share a slot', async () => {
+    const idempotencyKey = `idem-identity-${Date.now()}`;
+    const executor = makeExecutor('cat', 60_000);
+
+    const taskIdA = `tA-${idempotencyKey}`;
+    await executor.execute(fakeCtx({ taskId: taskIdA, contextId: 'cA', idempotencyKey, userName: 'identityA' }), fakeBus().bus);
+
+    const taskIdB = `tB-${idempotencyKey}`;
+    await executor.execute(fakeCtx({ taskId: taskIdB, contextId: 'cB', idempotencyKey, userName: 'identityB' }), fakeBus().bus);
+
+    // Same key, different identity — both ran as fresh tasks, neither deduped against the other.
+    expect(idempotencySubmits(idempotencyKey).map(e => e.taskId).sort()).toEqual([taskIdA, taskIdB].sort());
+
+    const { bus: busA2, events: eventsA2 } = fakeBus();
+    await executor.execute(fakeCtx({ taskId: `tA2-${idempotencyKey}`, contextId: 'cA2', idempotencyKey, userName: 'identityA' }), busA2);
+    const replayA = eventsA2.find(e => e.kind === 'status-update') as { taskId?: string } | undefined;
+    expect(replayA?.taskId).toBe(taskIdA); // identityA's duplicate only ever sees identityA's taskId
+
+    await executor.shutdown();
   });
 });
