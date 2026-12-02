@@ -1,0 +1,114 @@
+// PLUMB — `plumb send` must print the agent's error, not the raw envelope (t_0a0e07c0)
+// When the wrapped agent exits non-zero, message/send returns a task whose text
+// sits in result.status.message.parts (the fail() shape), not result.parts or
+// result.status.artifacts. extractSendOutput must read that, and `send` must
+// print it on stderr with a non-zero exit.
+
+import { describe, it, expect, afterEach } from 'bun:test';
+import { spawn } from 'node:child_process';
+import express from 'express';
+import type { Server } from 'node:http';
+import { createPlumbServer } from '../src/core/server.ts';
+import { EchoAdapter } from '../src/adapters/echo.ts';
+import { extractSendOutput } from '../src/core/send-output.ts';
+
+describe('extractSendOutput', () => {
+  it('reads the fail() shape: task result, failed state, status.message.parts', () => {
+    const result = {
+      kind: 'task',
+      id: 't1',
+      status: {
+        state: 'failed',
+        message: {
+          kind: 'message',
+          role: 'agent',
+          parts: [{ kind: 'text', text: 'Process exited with code 3' }],
+        },
+      },
+    };
+    expect(extractSendOutput(result)).toEqual({ text: 'Process exited with code 3', isFailure: true });
+  });
+
+  it('reads the rejected state the same way as failed', () => {
+    const result = {
+      kind: 'task',
+      status: {
+        state: 'rejected',
+        message: { parts: [{ kind: 'text', text: 'No message text provided.' }] },
+      },
+    };
+    expect(extractSendOutput(result)).toEqual({ text: 'No message text provided.', isFailure: true });
+  });
+
+  it('reads the message-kind success shape unchanged', () => {
+    const result = { kind: 'message', parts: [{ kind: 'text', text: 'Hello' }] };
+    expect(extractSendOutput(result)).toEqual({ text: 'Hello', isFailure: false });
+  });
+
+  it('reads the task-kind artifacts shape unchanged', () => {
+    const result = {
+      kind: 'task',
+      status: { state: 'completed', artifacts: [{ parts: [{ text: 'artifact output' }] }] },
+    };
+    expect(extractSendOutput(result)).toEqual({ text: 'artifact output', isFailure: false });
+  });
+
+  it('returns empty, non-failure for an undefined result', () => {
+    expect(extractSendOutput(undefined)).toEqual({ text: '', isFailure: false });
+  });
+});
+
+// The server under test runs in this same process. spawnSync would block
+// this thread's event loop while the child's HTTP request waits on it —
+// a self-deadlock. Use async spawn so the server can answer the request.
+function runSend(port: number, message: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    const child = spawn('bun', ['run', 'src/main.ts', 'send', 'x', message, '--port', String(port)], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (d) => { stdout += d; });
+    child.stderr.on('data', (d) => { stderr += d; });
+    const timer = setTimeout(() => { child.kill(); resolve({ code: -1, stdout, stderr }); }, 10_000);
+    child.on('exit', (code) => { clearTimeout(timer); resolve({ code, stdout, stderr }); });
+  });
+}
+
+describe('plumb send against a failing agent (end-to-end)', () => {
+  let http: Server | undefined;
+
+  afterEach(() => {
+    http?.close();
+    http = undefined;
+  });
+
+  it('prints "Process exited with code 3" on stderr and exits non-zero', async () => {
+    const port = 9858;
+    const s = createPlumbServer({ adapter: new EchoAdapter(), cli: 'sh -c "exit 3"', port, name: 'send-fail' });
+    const app = express();
+    s.setupApp(app);
+    http = app.listen(port);
+    await new Promise(r => setTimeout(r, 50));
+
+    const { code, stdout, stderr } = await runSend(port, 'hi');
+
+    expect(code).not.toBe(0);
+    expect(stderr).toContain('Process exited with code 3');
+    expect(stdout).not.toContain('Process exited with code 3');
+  }, 15_000);
+
+  it('still prints success text on stdout with exit 0', async () => {
+    const port = 9859;
+    const s = createPlumbServer({ adapter: new EchoAdapter(), cli: 'cat', port, name: 'send-ok' });
+    const app = express();
+    s.setupApp(app);
+    http = app.listen(port);
+    await new Promise(r => setTimeout(r, 50));
+
+    const { code, stdout } = await runSend(port, 'hello there');
+
+    expect(code).toBe(0);
+    expect(stdout).toContain('hello there');
+  }, 15_000);
+});

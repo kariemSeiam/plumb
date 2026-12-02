@@ -12,6 +12,7 @@ import { detectAdapter, detectAll } from './adapters/registry.ts';
 import { loadFleetConfig, validateFleetConfig, agentToPlumbConfig, resolveConfigPath } from './config.ts';
 import { readAllRegistrations, findRegistration, writeRegistration, unregister } from './core/registry.ts';
 import { resolveBindHost } from './core/bind.ts';
+import { extractSendOutput } from './core/send-output.ts';
 
 function readPackageVersion(): string {
   try {
@@ -575,40 +576,13 @@ program
       }
 
       const result = response.result as Record<string, unknown> | undefined;
+      const output = extractSendOutput(result);
 
-      // Extract text from response, handling both message-kind and task-kind
-      let outputParts: string[] = [];
-
-      if (result) {
-        if (Array.isArray(result.parts)) {
-          // message-kind: result.parts[{kind, text}]
-          for (const part of result.parts) {
-            const p = part as Record<string, unknown>;
-            if (p.kind === 'text' && typeof p.text === 'string') {
-              outputParts.push(p.text);
-            }
-          }
-        }
-
-        // task-kind: result.status.artifacts[{parts:[{text}]}]
-        const status = result.status as Record<string, unknown> | undefined;
-        if (status && Array.isArray(status.artifacts)) {
-          for (const artifact of status.artifacts) {
-            const a = artifact as Record<string, unknown>;
-            if (Array.isArray(a.parts)) {
-              for (const part of a.parts) {
-                const p = part as Record<string, unknown>;
-                if (typeof p.text === 'string') {
-                  outputParts.push(p.text);
-                }
-              }
-            }
-          }
-        }
-      }
-
-      if (outputParts.length > 0) {
-        process.stdout.write(outputParts.join('') + '\n');
+      if (output.isFailure) {
+        process.stderr.write(output.text + '\n');
+        process.exit(1);
+      } else if (output.text) {
+        process.stdout.write(output.text + '\n');
       } else if (response.error) {
         const err = response.error as Record<string, unknown>;
         log('error', 'rpc_error', { code: err.code, message: err.message });

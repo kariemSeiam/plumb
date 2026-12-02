@@ -56,4 +56,37 @@ describe('executor terminal status', () => {
     const failed = s.taskStore.list().find(t => t.status.state === 'failed');
     expect(failed).toBeDefined();
   });
+
+  // succeed() publishes final:false on the status-update, not final:true, because the
+  // vendored @a2a-js/sdk's ExecutionEventQueue.events() stops at the FIRST of a
+  // 'message' event or a final:true status-update. final:true first would make
+  // message/send return a Task (breaking the pinned result.kind === 'message'
+  // elsewhere); this test watches the raw SSE stream to pin the only order that
+  // keeps both the message-kind result and a terminal task status.
+  it('success event order on the wire: status-update(completed, final:false) then message, same taskId', async () => {
+    const port = 9860;
+    const s = createPlumbServer({ adapter: new EchoAdapter(), cli: 'cat', port, name: 'terminal-order' });
+    const app = express();
+    s.setupApp(app);
+    http = app.listen(port);
+
+    const res = await fetch(`http://localhost:${port}/a2a/jsonrpc`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0', id: 1, method: 'message/stream',
+        params: { message: { kind: 'message', messageId: 'term-order', role: 'user', parts: [{ kind: 'text', text: 'hi' }] } },
+      }),
+    });
+    const text = await res.text();
+    const events = text.split('\n').filter(l => l.startsWith('data: ')).map(l => JSON.parse(l.slice(6)).result);
+
+    const statusIdx = events.findIndex(e => e.kind === 'status-update' && e.status.state === 'completed');
+    const messageIdx = events.findIndex(e => e.kind === 'message');
+
+    expect(statusIdx).toBeGreaterThanOrEqual(0);
+    expect(messageIdx).toBeGreaterThan(statusIdx);
+    expect(events[statusIdx].final).toBe(false);
+    expect(events[statusIdx].taskId).toBe(events[messageIdx].taskId);
+  });
 });
