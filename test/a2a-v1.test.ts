@@ -180,10 +180,10 @@ describe('GetTask / ListTasks (v1.0)', () => {
 describe('Push notification config CRUD (v1.0)', () => {
   it('create → get → list → delete', async () => {
     const created = await rpc('CreateTaskPushNotificationConfig', {
-      taskId: 't0', id: 'cfg1', url: 'http://127.0.0.1:1/hook', token: 'tok',
+      taskId: 't0', id: 'cfg1', url: 'https://198.51.100.7/hook', token: 'tok',
     }, V1);
     expect(created.body.error).toBeUndefined();
-    expect(created.body.result).toMatchObject({ taskId: 't0', id: 'cfg1', url: 'http://127.0.0.1:1/hook' });
+    expect(created.body.result).toMatchObject({ taskId: 't0', id: 'cfg1', url: 'https://198.51.100.7/hook' });
 
     const got = await rpc('GetTaskPushNotificationConfig', { taskId: 't0', id: 'cfg1' }, V1);
     expect(got.body.result).toMatchObject({ taskId: 't0', id: 'cfg1', token: 'tok' });
@@ -205,7 +205,7 @@ describe('Push notification config CRUD (v1.0)', () => {
 
   it('v0.3 method names still work', async () => {
     const set = await rpc('tasks/pushNotificationConfig/set', {
-      taskId: 't2', pushNotificationConfig: { id: 'legacy', url: 'http://127.0.0.1:1/h' },
+      taskId: 't2', pushNotificationConfig: { id: 'legacy', url: 'https://198.51.100.7/h' },
     });
     expect(set.body.error).toBeUndefined();
     const list = await rpc('tasks/pushNotificationConfig/list', { id: 't2' });
