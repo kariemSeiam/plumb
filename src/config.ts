@@ -127,7 +127,7 @@ export function loadFleetConfig(path?: string): FleetConfig | null {
  * Checks: binary exists, port unique, no duplicate IDs.
  */
 export async function validateFleetConfig(config: FleetConfig): Promise<FleetValidation> {
-  const { detectAll } = await import('./adapters/registry.ts');
+  const { detectAll, detectAdapter } = await import('./adapters/registry.ts');
   const detection = await detectAll();
   const seenPorts = new Set<number>();
   const seenIds = new Set<string>();
@@ -154,6 +154,13 @@ export async function validateFleetConfig(config: FleetConfig): Promise<FleetVal
 
     if (!match || !match.found) {
       warnings.push(`no registered adapter matches '${agent.cli}' — will fall back to generic adapter`);
+    }
+
+    if (agent.mode) {
+      const adapter = detectAdapter(agent.cli);
+      if (agent.mode !== adapter.mode) {
+        errors.push(`agent '${agent.id}' declares mode '${agent.mode}' but its adapter runs in '${adapter.mode}' mode`);
+      }
     }
 
     results.push({ id: agent.id, cli: agent.cli, port: agent.port, errors, warnings });

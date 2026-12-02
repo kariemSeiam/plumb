@@ -246,7 +246,7 @@ See **`MANIFEST.yaml`** → `build_state` and `identity.version` (aligned with n
 |-------|--------|
 | Runtime | TypeScript on **Bun** |
 | Protocol | **A2A** via `@a2a-js/sdk` |
-| Process | `node:child_process` spawn; persistent lane for Pi and Wolfy |
+| Process | `node:child_process` spawn; persistent lane in core for adapters that declare it — Pi and Wolfy are oneshot today |
 | State on disk | JSONL ledger only — no database |
 | Entry | `plumb wrap <cli> --port <n>` |
 | Extension | `FangPostParse` — transforms events after parseLine, before executor |
