@@ -36,6 +36,7 @@ describe('ProcessManager process-group kill', () => {
   test('kill reaps grandchild processes spawned by the wrapped agent', async () => {
     const pm = new ProcessManager();
     let grandchildPids: number[] = [];
+    let pid: number | undefined;
 
     try {
       const proc = pm.spawn(
@@ -49,6 +50,7 @@ describe('ProcessManager process-group kill', () => {
           onExit: () => {},
         },
       );
+      pid = proc.pid;
 
       await new Promise((resolve) => setTimeout(resolve, 400));
       grandchildPids = sleepGrandchildPids(proc.pid!);
@@ -65,6 +67,43 @@ describe('ProcessManager process-group kill', () => {
       for (const pid of grandchildPids) {
         try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
       }
+      // Belt-and-suspenders: a failed grandchild discovery above must not leak sleeps.
+      if (pid) { try { process.kill(-pid, 'SIGKILL'); } catch { /* already gone */ } }
+    }
+  });
+
+  test('SIGTERM-resistant descendant does not outlive the group SIGKILL escalation', async () => {
+    const pm = new ProcessManager();
+
+    const proc = pm.spawn(
+      'sigterm-resistant-task',
+      'bash',
+      ['-c', 'sh -c "trap \'\' TERM; while true; do sleep 1; done" & wait'],
+      {},
+      {
+        onLine: () => {},
+        onError: () => {},
+        onExit: () => {},
+      },
+    );
+    const pid = proc.pid!;
+
+    try {
+      // Give the inner shell time to install its TERM trap before signaling.
+      await new Promise((resolve) => setTimeout(resolve, 400));
+
+      pm.kill('sigterm-resistant-task', 300);
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+
+      let groupAlive = true;
+      try {
+        process.kill(-pid, 0);
+      } catch {
+        groupAlive = false;
+      }
+      expect(groupAlive).toBe(false);
+    } finally {
+      try { process.kill(-pid, 'SIGKILL'); } catch { /* already gone */ }
     }
   });
 });

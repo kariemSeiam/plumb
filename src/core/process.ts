@@ -52,8 +52,21 @@ function killGroup(proc: ChildProcess, signal: NodeJS.Signals): void {
   if (!proc.pid) return;
   try {
     process.kill(-proc.pid, signal);
-  } catch {
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code !== 'ESRCH') {
+      log('warn', 'group_kill_fallback', { pid: proc.pid, signal });
+    }
     try { proc.kill(signal); } catch { /* already gone */ }
+  }
+}
+
+/** True once no process remains in the group led by `pid` (group leader included). */
+function groupIsEmpty(pid: number): boolean {
+  try {
+    process.kill(-pid, 0);
+    return false;
+  } catch {
+    return true;
   }
 }
 
@@ -105,8 +118,7 @@ export class ProcessManager {
       detach();
       this.processes.delete(taskId);
       this.cleanups.delete(taskId);
-      const timer = this.killTimers.get(taskId);
-      if (timer) { clearTimeout(timer); this.killTimers.delete(taskId); }
+      this.clearKillTimerIfGroupEmpty(taskId, proc.pid);
       handlers.onExit(code, signal);
     });
 
@@ -115,11 +127,25 @@ export class ProcessManager {
       detach();
       this.processes.delete(taskId);
       this.cleanups.delete(taskId);
+      this.clearKillTimerIfGroupEmpty(taskId, proc.pid);
       handlers.onError(err.message);
       handlers.onExit(1, null);
     });
 
     return proc;
+  }
+
+  /**
+   * The direct child exiting does not mean the group is gone — a descendant
+   * that ignores SIGTERM can outlive it. Only cancel the scheduled group
+   * SIGKILL once the group itself is empty; otherwise let it fire on schedule.
+   */
+  private clearKillTimerIfGroupEmpty(taskId: string, pid: number | undefined): void {
+    const timer = this.killTimers.get(taskId);
+    if (!timer) return;
+    if (pid !== undefined && !groupIsEmpty(pid)) return;
+    clearTimeout(timer);
+    this.killTimers.delete(taskId);
   }
 
   stdin(taskId: string, data: string, close = false): void {
@@ -136,7 +162,9 @@ export class ProcessManager {
     killGroup(proc, 'SIGTERM');
     const timer = setTimeout(() => {
       killGroup(proc, 'SIGKILL');
+      this.killTimers.delete(taskId);
     }, timeout);
+    if (typeof timer.unref === 'function') timer.unref();
     this.killTimers.set(taskId, timer);
   }
 
@@ -146,11 +174,21 @@ export class ProcessManager {
     await Promise.all(ids.map(id => new Promise<void>(resolve => {
       const proc = this.processes.get(id);
       if (!proc) { resolve(); return; }
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve();
+      };
       const timer = setTimeout(() => {
         killGroup(proc, 'SIGKILL');
-        resolve();
+        finish();
       }, timeout);
-      proc.on('exit', () => { clearTimeout(timer); resolve(); });
+      if (typeof timer.unref === 'function') timer.unref();
+      proc.on('exit', () => {
+        if (!proc.pid || groupIsEmpty(proc.pid)) finish();
+      });
       killGroup(proc, 'SIGTERM');
     })));
   }
