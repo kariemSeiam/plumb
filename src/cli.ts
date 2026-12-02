@@ -246,6 +246,7 @@ fleet
 
       process.on('SIGINT', fleetShutdown);
       process.on('SIGTERM', fleetShutdown);
+      process.on('SIGHUP', fleetShutdown);
 
       // Block until signal
       await new Promise<void>(() => {});
@@ -339,6 +340,7 @@ program
 
     process.on('SIGINT', shutdown);
     process.on('SIGTERM', shutdown);
+    process.on('SIGHUP', shutdown);
   });
 
 // ─── ps command ──────────────────────────────────────────────────────
