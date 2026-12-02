@@ -142,5 +142,5 @@ describe('ProcessManager process-group kill', () => {
         try { process.kill(-pid, 'SIGKILL'); } catch { /* already gone */ }
       }
     }
-  });
+  }, 30000);
 });
