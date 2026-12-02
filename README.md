@@ -125,7 +125,7 @@ for oneshot agents it kills the child process. A `pushNotificationConfig.url` mu
 Plumb does not think, decide or remember. It moves bytes between processes and records what happened.
 No dashboard (health is `200` or not), no orchestration (you route, plumb carries),
 no hosted service, no plugin marketplace. Small enough to read in an afternoon:
-`bun test` runs 220 tests in about 30 seconds.
+`bun test` runs 253 tests in about 35 seconds.
 
 ## Next
 
@@ -134,6 +134,10 @@ no hosted service, no plugin marketplace. Small enough to read in an afternoon:
 - [x] Circuit breaker and crash-resume (were running only in production, now in the repo with their tests)
 - [x] Loopback bind by default for `plumb wrap` and `plumb up`, cross-origin `/a2a` calls rejected
 - [x] `plumb send` prints the agent's failure text (and cancelled state) instead of the raw envelope; a terminal status-update closes every successful task
+- [x] Cancel and timeout kill the whole process group, with a SIGKILL that waits until the group is empty
+- [x] A retried `idempotencyKey` returns the first answer instead of rerunning, scoped per caller; a cancel never deletes a settled slot
+- [x] A caller-supplied push-notification URL cannot reach private, loopback or metadata addresses
+- [x] `plumb fleet validate` rejects a `mode` the adapter does not run
 - [ ] Signed agent cards
 
 ## Run it from source
