@@ -119,14 +119,14 @@ Adding one is a single file with one function, `parseLine()`, that turns a line 
 | * | `/a2a/rest` | Bearer |
 
 Speaks A2A v1.0 and v0.3 on the same endpoint, picked by the `A2A-Version` header: send, stream (SSE), get, list, cancel, and push-notification config. Cancel stops the run;
-for oneshot agents it kills the child process.
+for oneshot agents it kills the child process. A `pushNotificationConfig.url` must be `https://` and resolve to a public address — `PLUMB_PUSH_ALLOW_HTTP=1` allows `http://` for local dev, `PLUMB_PUSH_ALLOW_PRIVATE=1` additionally allows loopback/private/link-local/metadata targets; neither is set in production.
 
 ## What plumb refuses to be
 
 Plumb does not think, decide or remember. It moves bytes between processes and records what happened.
 No dashboard (health is `200` or not), no orchestration (you route, plumb carries),
 no hosted service, no plugin marketplace. Small enough to read in an afternoon:
-`bun test` runs 207 tests in about 30 seconds.
+`bun test` runs 220 tests in about 30 seconds.
 
 ## Next
 

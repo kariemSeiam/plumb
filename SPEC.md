@@ -211,6 +211,8 @@ If **`apiKey`** is set in config, **`Authorization: Bearer <key>`** is required 
 
 **Agent Card** includes `protocolVersion`, `capabilities.streaming`, `skills`, and `metadata` with `bridge`, `tier`, `mode`, `ledger` path.
 
+`pushNotificationConfig.url` is guarded (`src/core/push-guard.ts`): non-`https` or a loopback/private/link-local/metadata address is refused at `tasks/pushNotificationConfig/set` time and again, with a fresh DNS lookup, right before each delivery, which also sends with `redirect: 'error'`. `PLUMB_PUSH_ALLOW_HTTP=1` permits `http://`; `PLUMB_PUSH_ALLOW_PRIVATE=1` additionally permits private ranges. Rejections log `push_rejected` with a `reason`, never the url.
+
 ---
 
 ## Phase 0 gates (automated)

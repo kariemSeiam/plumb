@@ -17,6 +17,7 @@ import { Ledger } from './ledger.ts';
 import { PlumbExecutor } from './executor.ts';
 import { PlumbTaskStore } from './task-store.ts';
 import { writeRegistration } from './registry.ts';
+import { GuardedPushStore, GuardedPushSender } from './push-guard.ts';
 import { a2aVersionMiddleware, SUPPORTED_VERSIONS } from './a2a-v1.ts';
 import { scanForInterrupted, writeInterruptedEvents } from './crash-resume.ts';
 import { log } from './log.ts';
@@ -101,9 +102,9 @@ export function createPlumbServer(config: PlumbConfig & { adapter: AgentAdapter 
 
   const executor = new PlumbExecutor(adapter, config, ledger);
   const taskStore = new PlumbTaskStore({ maxTasks: 100, completedRetentionMinutes: 60 });
-  const pushStore = new InMemoryPushNotificationStore();
+  const pushStore = new GuardedPushStore();
   const requestHandler = new DefaultRequestHandler(
-    agentCard, taskStore, executor, undefined, pushStore, new DefaultPushNotificationSender(pushStore),
+    agentCard, taskStore, executor, undefined, pushStore, new GuardedPushSender(pushStore),
   );
 
   // Periodic cleanup: evict terminal tasks past retention window every 5 min
