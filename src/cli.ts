@@ -171,6 +171,20 @@ fleet
         process.exit(1);
       }
 
+      // Resolve every agent's bind host first — refuse before any agent is
+      // spawned or registered, so one bad agent can't leave earlier agents
+      // listening and registered with no way to find them.
+      const hosts = new Map<string, string>();
+      for (const agent of config.agents) {
+        const { host, refused } = resolveBindHost(agent.host, Boolean(agent.apiKey));
+        if (refused) {
+          log('error', 'refusing_non_loopback_without_key', { id: agent.id, host });
+          console.error(`Refusing to bind '${agent.id}' to ${host} without apiKey — a non-loopback bridge with no auth is reachable by anyone on the network.`);
+          process.exit(1);
+        }
+        hosts.set(agent.id, host);
+      }
+
       // Spawn all agents
       type FleetServer = {
         id: string;
@@ -180,13 +194,7 @@ fleet
       };
       const fleetServers: FleetServer[] = [];
       for (const agent of config.agents) {
-        const { host, refused } = resolveBindHost(agent.host, Boolean(agent.apiKey));
-        if (refused) {
-          log('error', 'refusing_non_loopback_without_key', { id: agent.id, host });
-          console.error(`Refusing to bind '${agent.id}' to ${host} without apiKey — a non-loopback bridge with no auth is reachable by anyone on the network.`);
-          process.exit(1);
-        }
-
+        const host = hosts.get(agent.id)!;
         const adapter = detectAdapter(agent.cli);
         log('info', 'fleet_spawning', { id: agent.id, cli: agent.cli, port: agent.port, host, adapter: adapter.id });
 
