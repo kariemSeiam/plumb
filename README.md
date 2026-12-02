@@ -64,7 +64,6 @@ agents:
   - id: pi
     cli: pi
     port: 3005
-    mode: persistent
 ```
 
 ```bash
@@ -100,7 +99,7 @@ If an agent keeps failing (5 failures in 60 s), plumb opens a circuit breaker an
 |---|---|---|---|
 | Claude Code | `claude` | oneshot | stream-json |
 | Cursor | `cursor-agent` | oneshot | stream-json |
-| Pi | `pi` | persistent | JSONL-RPC |
+| Pi | `pi` | oneshot | JSONL-RPC |
 | OpenCode | `opencode` | oneshot | json-stream |
 | Codex | `codex` | oneshot | JSONL (`exec --json`) |
 | Aider | `aider` | oneshot | text (`--message`) |
