@@ -21,6 +21,20 @@ import { a2aVersionMiddleware, SUPPORTED_VERSIONS } from './a2a-v1.ts';
 import { scanForInterrupted, writeInterruptedEvents } from './crash-resume.ts';
 import { log } from './log.ts';
 
+/**
+ * Derive the A2A `User` for a request — sha256 of the presented bearer token,
+ * or 'anon' only when no apiKey is configured at all (SPEC.md: idempotency
+ * scope). A missing Authorization header with an apiKey set still hashes the
+ * empty string; it never falls back to 'anon', which would collapse into the
+ * no-apiKey identity.
+ */
+export function deriveCallerUser(apiKey: string | undefined, authHeader: string | undefined): User {
+  if (!apiKey) return { isAuthenticated: false, userName: 'anon' };
+  const header = authHeader ?? '';
+  const token = header.startsWith('Bearer ') ? header.slice('Bearer '.length) : header;
+  return { isAuthenticated: true, userName: createHash('sha256').update(token).digest('hex') };
+}
+
 let _pkgVersion: string | undefined;
 function getPackageVersion(): string {
   if (_pkgVersion !== undefined) return _pkgVersion;
@@ -195,12 +209,8 @@ export function createPlumbServer(config: PlumbConfig & { adapter: AgentAdapter 
 
       // A2A endpoints — userBuilder derives callerIdentity for idempotency scoping
       // (SPEC.md: sha256 of the presented bearer token, or 'anon' with no apiKey).
-      const userBuilder = async (req: Request): Promise<User> => {
-        if (!config.apiKey) return { isAuthenticated: false, userName: 'anon' };
-        const header = req.headers.authorization ?? '';
-        const token = header.startsWith('Bearer ') ? header.slice('Bearer '.length) : header;
-        return { isAuthenticated: true, userName: createHash('sha256').update(token).digest('hex') };
-      };
+      const userBuilder = async (req: Request): Promise<User> =>
+        deriveCallerUser(config.apiKey, req.headers.authorization);
       app.use('/a2a/jsonrpc', a2aVersionMiddleware(taskStore));
       app.use('/a2a/jsonrpc', jsonRpcHandler({ requestHandler, userBuilder }));
       app.use('/a2a/rest', restHandler({ requestHandler, userBuilder }));

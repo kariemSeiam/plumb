@@ -257,8 +257,9 @@ See **`MANIFEST.yaml`** → `build_state` and `identity.version` (aligned with n
 | Ledger replication | CRDT merge (HLC + UUID), not Raft — per-task monotonic writes commute |
 | Bulkhead | Fixed % in v0.2, WFQ with floors in v0.3 |
 | Idempotency TTL | Independent of budget. 60s default, configurable per adapter. Counts from the moment the task settles, never from submit: an in-flight entry is not evicted, however long the task runs |
-| Idempotency scope | `(callerIdentity, idempotencyKey)` — not global. callerIdentity is the sha256 of the presented bearer token, or `anon` when no apiKey is set |
+| Idempotency scope | `(callerIdentity, idempotencyKey)` — not global. callerIdentity is the sha256 of the presented bearer token, or `anon` when no apiKey is set. With a single configured apiKey every caller presents the same token, so in that deployment the scope is per key, not per caller |
 | Idempotency concurrent | Duplicate mid-flight returns existing taskId immediately, no queue |
+| Idempotency cancel | Cancelling a task whose idempotency entry is still in flight deletes the dedup slot outright (never settles it `failed`) — a retry with the same key spawns a fresh run, it never replays a cancelled task |
 | Request size limit | 10MB (`express.json({ limit: '10mb' })`) |
 
 ---
