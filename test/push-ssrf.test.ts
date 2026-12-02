@@ -19,6 +19,12 @@ describe('assertSafePushUrl', () => {
     'https://10.0.0.5/',
     'https://[::1]/',
     'https://[::ffff:127.0.0.1]/',
+    'https://[::127.0.0.1]/', // IPv4-compatible IPv6
+    'https://100.64.0.1/', // 100.64.0.0/10 CGNAT
+    'https://192.0.0.5/', // 192.0.0.0/24
+    'https://198.18.0.1/', // 198.18.0.0/15
+    'https://224.0.0.1/', // 224.0.0.0/4 multicast
+    'https://255.255.255.255/', // limited broadcast
     'http://example.com/', // non-https
     'ftp://x/',
   ];
@@ -37,6 +43,23 @@ describe('assertSafePushUrl', () => {
   it('accepts a public https url with a resolver returning a public address', async () => {
     const resolve = async () => ['198.51.100.7'];
     await expect(assertSafePushUrl('https://example.com/hook', resolve)).resolves.toBeUndefined();
+  });
+
+  it('PLUMB_PUSH_ALLOW_HTTP=1 accepts http but still rejects a private address', async () => {
+    process.env.PLUMB_PUSH_ALLOW_HTTP = '1';
+    const resolve = async () => ['198.51.100.7'];
+    await expect(assertSafePushUrl('http://example.com/hook', resolve)).resolves.toBeUndefined();
+    await expect(assertSafePushUrl('http://127.0.0.1/hook', resolve)).rejects.toThrow();
+  });
+
+  it('PLUMB_PUSH_ALLOW_PRIVATE=1 accepts a loopback address', async () => {
+    process.env.PLUMB_PUSH_ALLOW_PRIVATE = '1';
+    await expect(assertSafePushUrl('https://127.0.0.1/hook')).resolves.toBeUndefined();
+  });
+
+  it('without either env var, both http and private are still rejected', async () => {
+    await expect(assertSafePushUrl('http://example.com/hook')).rejects.toThrow();
+    await expect(assertSafePushUrl('https://127.0.0.1/hook')).rejects.toThrow();
   });
 });
 
@@ -84,6 +107,33 @@ describe('GuardedPushSender', () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+
+  it('a delivery failure never logs the url or its query string', async () => {
+    const store = {
+      load: async () => [{ id: 'c1', url: 'https://198.51.100.7/hook?token=SEKRETTOKEN' }],
+      save: async () => {},
+      delete: async () => {},
+    };
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = Object.assign(async () => {
+      throw new Error('failed fetching "https://198.51.100.7/hook?token=SEKRETTOKEN"');
+    }, originalFetch) as typeof fetch;
+    const originalWrite = process.stderr.write.bind(process.stderr);
+    let captured = '';
+    process.stderr.write = ((chunk: string | Uint8Array) => {
+      captured += typeof chunk === 'string' ? chunk : chunk.toString();
+      return true;
+    }) as typeof process.stderr.write;
+    try {
+      const sender = new GuardedPushSender(store);
+      await sender.send(task);
+    } finally {
+      globalThis.fetch = originalFetch;
+      process.stderr.write = originalWrite;
+    }
+    expect(captured).not.toContain('SEKRETTOKEN');
+    expect(captured).toContain('push_delivery_failed');
   });
 
   it('passes redirect: "error" for a safe config', async () => {

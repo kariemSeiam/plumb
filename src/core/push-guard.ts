@@ -19,6 +19,22 @@ export class PushUrlRejectedError extends Error {
   }
 }
 
+class HttpStatusError extends Error {
+  constructor(public readonly status: number) {
+    super(`HTTP ${status}`);
+  }
+}
+
+/** A short, url-free reason for a failed delivery: never error.message, which can embed the fetched url. */
+function deliveryFailureReason(error: unknown): string {
+  if (error instanceof HttpStatusError) return error.message;
+  if (error instanceof Error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return typeof code === 'string' ? code : error.name;
+  }
+  return 'unknown';
+}
+
 /** Resolves a hostname to its IP addresses. Injectable so tests can simulate DNS rebinding. */
 export type PushUrlResolver = (hostname: string) => Promise<string[]>;
 
@@ -35,9 +51,13 @@ function isPrivateIPv4(a: number, b: number, c: number, d: number): boolean {
   if (a === 0) return true; // 0.0.0.0/8
   if (a === 127) return true; // 127.0.0.0/8
   if (a === 10) return true; // 10.0.0.0/8
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 (CGNAT)
   if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
+  if (a === 192 && b === 0 && c === 0) return true; // 192.0.0.0/24
   if (a === 192 && b === 168) return true; // 192.168.0.0/16
+  if (a === 198 && b >= 18 && b <= 19) return true; // 198.18.0.0/15
   if (a === 169 && b === 254) return true; // 169.254.0.0/16 (incl. metadata services)
+  if (a >= 224) return true; // 224.0.0.0/4 multicast, and up through 255.255.255.255
   return false;
 }
 
@@ -82,8 +102,9 @@ function isPrivateIPv6(groups: number[]): boolean {
   if (groups.slice(0, 7).every(g => g === 0) && groups[7] <= 1) return true; // :: (unspecified) and ::1 (loopback)
   if ((groups[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 unique local
   if ((groups[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 link local
-  // ::ffff:a.b.c.d IPv4-mapped
-  if (groups[0] === 0 && groups[1] === 0 && groups[2] === 0 && groups[3] === 0 && groups[4] === 0 && groups[5] === 0xffff) {
+  // ::ffff:a.b.c.d IPv4-mapped, and the deprecated IPv4-compatible ::a.b.c.d
+  if (groups[0] === 0 && groups[1] === 0 && groups[2] === 0 && groups[3] === 0 && groups[4] === 0 &&
+      (groups[5] === 0xffff || groups[5] === 0)) {
     const b1 = groups[6] >> 8, b2 = groups[6] & 0xff, b3 = groups[7] >> 8, b4 = groups[7] & 0xff;
     return isPrivateIPv4(b1, b2, b3, b4);
   }
@@ -209,12 +230,13 @@ export class GuardedPushSender implements PushNotificationSender {
         redirect: 'error',
       });
       if (!response.ok) {
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+        throw new HttpStatusError(response.status);
       }
     } catch (error) {
       log('warn', 'push_delivery_failed', {
         taskId: task.id,
-        error: error instanceof Error ? error.message : String(error),
+        host: new URL(config.url).hostname,
+        reason: deliveryFailureReason(error),
       });
     } finally {
       clearTimeout(timeoutId);
