@@ -12,7 +12,8 @@ spec text, not from search snippets. Every "done" row names the test in `test/a2
 
 - Empty or `0.3`: the SDK's v0.3 wire format, untouched (`message/send`, `kind` fields, lowercase states).
 - `1.0`: PascalCase methods and ProtoJSON bodies. `src/core/a2a-v1.ts` translates them to the v0.3 core and back, for JSON and SSE.
-- Anything else: `VersionNotSupportedError`, code `-32009`, HTTP 400.
+- Anything else: `VersionNotSupportedError`, code `-32009`, HTTP 200 (the JSON-RPC binding carries
+  protocol errors in the body; the status line stays 200).
 
 The Agent Card is one document for both: v1.0 clients read `supportedInterfaces`, v0.3 clients read `url` and `protocolVersion`.
 

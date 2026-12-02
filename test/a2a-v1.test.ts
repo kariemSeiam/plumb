@@ -70,7 +70,7 @@ describe('A2A-Version negotiation', () => {
 
   it('unsupported version → VersionNotSupportedError -32009', async () => {
     const { res, body } = await rpc('GetTask', { id: 't0' }, { 'A2A-Version': '9.9' });
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(200);
     expect(body.error.code).toBe(-32009);
   });
 

@@ -4,6 +4,7 @@
 // replies (JSON and SSE) back to v1.0 ProtoJSON. Empty header = v0.3, untouched.
 // Source of truth: a2aproject/A2A specification/a2a.proto (lf.a2a.v1).
 
+import { randomUUID } from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import type { PlumbTaskStore } from './task-store.ts';
 
@@ -255,8 +256,35 @@ export function listTasks(store: PlumbTaskStore, p: Json = {}): Json {
 }
 
 // ── Middleware ────────────────────────────────────────────────────────
+// The JSON-RPC binding carries protocol errors in the body; the status line
+// stays 200 (a2a-itk VER-NEG-001, JSONRPC-ERR-002).
 function rpcError(res: Response, id: unknown, code: number, message: string, status = 200) {
   res.status(status).json({ jsonrpc: '2.0', id: id ?? null, error: { code, message } });
+}
+
+/** JSON-RPC-scoped error handler for /a2a/jsonrpc: a malformed body becomes a
+ * -32700 reply at HTTP 200 instead of Express's default HTML page. Body-too-large
+ * (413, not a SyntaxError) is left for `next` to keep its own status. */
+export function jsonRpcParseErrorMiddleware() {
+  return (err: unknown, _req: Request, res: Response, next: NextFunction) => {
+    if (err instanceof SyntaxError && 'body' in err) {
+      return rpcError(res, null, -32700, 'Invalid JSON payload.');
+    }
+    next(err);
+  };
+}
+
+const MESSAGE_METHODS = new Set(['SendMessage', 'SendStreamingMessage', 'message/send', 'message/stream']);
+
+/** Fill a missing `message.messageId` with a fresh id; never overwrites one that's present. */
+export function messageIdMiddleware() {
+  return (req: Request, res: Response, next: NextFunction) => {
+    if (req.method !== 'POST') return next();
+    const body = req.body as Json | undefined;
+    const message = body && MESSAGE_METHODS.has(body.method) ? body.params?.message : undefined;
+    if (message && !message.messageId) message.messageId = randomUUID();
+    next();
+  };
 }
 
 export function a2aVersionMiddleware(taskStore: PlumbTaskStore) {
@@ -266,7 +294,7 @@ export function a2aVersionMiddleware(taskStore: PlumbTaskStore) {
     if (!(SUPPORTED_VERSIONS as readonly string[]).includes(version)) {
       return rpcError(
         res, req.body?.id, VERSION_NOT_SUPPORTED,
-        `A2A-Version ${version} is not supported (supported: ${SUPPORTED_VERSIONS.join(', ')})`, 400,
+        `A2A-Version ${version} is not supported (supported: ${SUPPORTED_VERSIONS.join(', ')})`,
       );
     }
     res.setHeader('A2A-Version', version);
