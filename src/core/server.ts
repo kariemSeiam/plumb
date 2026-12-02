@@ -5,7 +5,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { Request, Response, NextFunction } from 'express';
 import express from 'express';
-import { DefaultRequestHandler, InMemoryPushNotificationStore, DefaultPushNotificationSender } from '@a2a-js/sdk/server';
+import { DefaultRequestHandler } from '@a2a-js/sdk/server';
 import type { User } from '@a2a-js/sdk/server';
 import {
   agentCardHandler,
