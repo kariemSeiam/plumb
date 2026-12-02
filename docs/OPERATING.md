@@ -130,6 +130,7 @@ Default timeout is 300s. Override per agent in `plumb.yaml` with `timeout: <seco
 
 **Persistent agent shows `agentAlive: false`:**
 The subprocess crashed. Send any task — Plumb re-spawns it automatically. Check stderr logs for the crash reason:
+
 ```bash
 journalctl -u plumb-pi -f
 ```
@@ -141,9 +142,11 @@ Ledger writes to `.plumb/ledger/` relative to the working directory. Check that 
 No registered adapter matched the CLI string. Run `plumb fleet validate` to see adapter detection results. If the binary is absent, install it. If the binary name doesn't match any adapter, Plumb uses Generic (text passthrough, tier 3).
 
 **Port already in use:**
+
 ```bash
 lsof -i :<port>
 ```
+
 Pick a different port or stop the occupying process.
 
 ---
@@ -180,6 +183,7 @@ plumb wrap claude --port 3000 --key my-secret-token
 ```
 
 When `apiKey` is set (via `--key` or `plumb.yaml`):
+
 - `/a2a/jsonrpc` and `/a2a/rest` require `Authorization: Bearer <key>`
 - `/.well-known/agent-card.json` and `/health` remain public
 

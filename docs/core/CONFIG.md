@@ -1,6 +1,6 @@
 # CONFIG — plumb.yaml
 
-```
+```text
 One file to define the entire fleet.
 Read at startup. Immutable while running.
 Change it, restart. That's the pattern.
@@ -150,7 +150,7 @@ Values containing `${VAR_NAME}` are replaced with the environment variable value
 
 ## Multi-agent boot
 
-```
+```text
 plumb start
   → Read plumb.yaml
   → For each agent:
@@ -165,11 +165,13 @@ plumb start
 ```
 
 If any agent fails to start (CLI not found, auth missing, port in use, version knownBad):
+
 - That agent is marked `error` in `/agents`
 - Other agents start normally
 - The boot continues without blocking
 
 On boot, auth validation runs before any agent starts:
+
 1. If `host == 127.0.0.1` → auth not required
 2. If `host` is any other address → `auth.apiKey` must be set (env var or literal)
 3. Missing key on exposed host → boot exits with `SERVER_CONFIG_INVALID`
