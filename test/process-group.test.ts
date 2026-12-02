@@ -106,4 +106,41 @@ describe('ProcessManager process-group kill', () => {
       try { process.kill(-pid, 'SIGKILL'); } catch { /* already gone */ }
     }
   });
+
+  test('killAll clean-exit resolves promptly with the group gone, every run', async () => {
+    for (let i = 0; i < 10; i++) {
+      const pm = new ProcessManager();
+      const proc = pm.spawn(
+        `killall-clean-${i}`,
+        'bash',
+        ['-c', 'sleep 122 & sleep 122 & wait'],
+        {},
+        {
+          onLine: () => {},
+          onError: () => {},
+          onExit: () => {},
+        },
+      );
+      const pid = proc.pid!;
+
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+
+        const start = Date.now();
+        await pm.killAll();
+        const elapsed = Date.now() - start;
+
+        expect(elapsed).toBeLessThan(1500);
+        let groupAlive = true;
+        try {
+          process.kill(-pid, 0);
+        } catch {
+          groupAlive = false;
+        }
+        expect(groupAlive).toBe(false);
+      } finally {
+        try { process.kill(-pid, 'SIGKILL'); } catch { /* already gone */ }
+      }
+    }
+  });
 });
