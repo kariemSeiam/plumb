@@ -227,22 +227,36 @@ export class PlumbExecutor implements AgentExecutor {
       this.identityByTaskId.set(taskId, identity);
     }
 
-    this.ledger.append({
-      type: 'task_submitted',
-      taskId,
-      cli: this.config.cli,
-      message: text,
-      timestamp: new Date().toISOString(),
-      ink: this.hasInk(ink) ? ink : undefined,
-    });
+    // From here until the per-task timeout timer is armed inside execute{Oneshot,Persistent},
+    // a throw must not leave the idempotency entry stuck in-flight forever — catch, drop the
+    // slot (if it's still this task's own), and rethrow.
+    try {
+      this.ledger.append({
+        type: 'task_submitted',
+        taskId,
+        cli: this.config.cli,
+        message: text,
+        timestamp: new Date().toISOString(),
+        ink: this.hasInk(ink) ? ink : undefined,
+      });
 
-    this.contextByTaskId.set(taskId, contextId);
-    const task: AgentTask = { id: taskId, message: text, context: { contextId, workdir: this.config.workdir, ink: this.hasInk(ink) ? ink : undefined } };
+      this.contextByTaskId.set(taskId, contextId);
+      const task: AgentTask = { id: taskId, message: text, context: { contextId, workdir: this.config.workdir, ink: this.hasInk(ink) ? ink : undefined } };
 
-    if (this.adapter.mode === 'persistent') {
-      await this.executePersistent(ctx, bus, task);
-    } else {
-      await this.executeOneshot(ctx, bus, task);
+      if (this.adapter.mode === 'persistent') {
+        await this.executePersistent(ctx, bus, task);
+      } else {
+        await this.executeOneshot(ctx, bus, task);
+      }
+    } catch (err) {
+      if (ink.idempotencyKey !== undefined) {
+        const identity = this.callerIdentity(ctx);
+        const table = this.idempotency.get(identity);
+        if (table?.get(ink.idempotencyKey)?.taskId === taskId) {
+          table.delete(ink.idempotencyKey);
+        }
+      }
+      throw err;
     }
   }
 
@@ -307,7 +321,7 @@ export class PlumbExecutor implements AgentExecutor {
         this.succeed(bus, taskId, contextId, accumulated.text || 'Done');
         bus.finished();
         this.breaker.recordSuccess();
-        this.settleIdempotency(identity, idempotencyKey, 'completed', accumulated.text || 'Done');
+        this.settleIdempotency(identity, idempotencyKey, taskId, 'completed', accumulated.text || 'Done');
         resolve();
       }
       if (ev.type === 'error') {
@@ -318,7 +332,7 @@ export class PlumbExecutor implements AgentExecutor {
         ledger.append({ type: 'task_failed', taskId, error: ev.message, timestamp: new Date().toISOString() });
         this.fail(bus, taskId, contextId, ev.message);
         bus.finished();
-        this.settleIdempotency(identity, idempotencyKey, 'failed', ev.message);
+        this.settleIdempotency(identity, idempotencyKey, taskId, 'failed', ev.message);
         resolve();
       }
     }
@@ -361,7 +375,7 @@ export class PlumbExecutor implements AgentExecutor {
         ledger.append({ type: 'task_failed', taskId, error: `timed out after ${timeout}s`, timestamp: new Date().toISOString(), ink });
         this.fail(bus, taskId, contextId, `Task timed out after ${timeout}s`);
         bus.finished();
-        this.settleIdempotency(identity, ink?.idempotencyKey, 'failed', `Task timed out after ${timeout}s`);
+        this.settleIdempotency(identity, ink?.idempotencyKey, taskId, 'failed', `Task timed out after ${timeout}s`);
         resolve();
       }, timeout * 1000);
 
@@ -394,13 +408,13 @@ export class PlumbExecutor implements AgentExecutor {
               this.breaker.recordSuccess();
               ledger.append({ type: 'task_completed', taskId, timestamp: new Date().toISOString(), ink });
               this.succeed(bus, taskId, contextId, accumulated.text || '(no output)');
-              this.settleIdempotency(identity, ink?.idempotencyKey, 'completed', accumulated.text || '(no output)');
+              this.settleIdempotency(identity, ink?.idempotencyKey, taskId, 'completed', accumulated.text || '(no output)');
             } else {
               this.breaker.recordFailure('CLI_RUNTIME_ERROR');
               const errMsg = `Process exited with code ${code}`;
               ledger.append({ type: 'task_failed', taskId, error: errMsg, timestamp: new Date().toISOString(), ink });
               this.fail(bus, taskId, contextId, errMsg);
-              this.settleIdempotency(identity, ink?.idempotencyKey, 'failed', errMsg);
+              this.settleIdempotency(identity, ink?.idempotencyKey, taskId, 'failed', errMsg);
             }
             bus.finished();
             resolve();
@@ -475,7 +489,7 @@ export class PlumbExecutor implements AgentExecutor {
         ledger.append({ type: 'task_failed', taskId, error: `timed out after ${timeout}s`, timestamp: new Date().toISOString(), ink });
         this.fail(bus, taskId, contextId, `Task timed out after ${timeout}s`);
         bus.finished();
-        this.settleIdempotency(identity, ink?.idempotencyKey, 'failed', `Task timed out after ${timeout}s`);
+        this.settleIdempotency(identity, ink?.idempotencyKey, taskId, 'failed', `Task timed out after ${timeout}s`);
         resolve();
       }, timeout * 1000);
 
@@ -515,8 +529,13 @@ export class PlumbExecutor implements AgentExecutor {
     this.identityByTaskId.delete(taskId);
     // Cancelled runs did no work worth replaying — drop the dedup slot so a
     // retry with the same key gets a fresh run instead of a cancelled echo.
+    // Only drop it if it's still this task's own slot: a cancel that arrives
+    // late must not delete a different task's already-replaced entry.
     if (ink?.idempotencyKey !== undefined && identity !== undefined) {
-      this.idempotency.get(identity)?.delete(ink.idempotencyKey);
+      const table = this.idempotency.get(identity);
+      if (table?.get(ink.idempotencyKey)?.taskId === taskId) {
+        table.delete(ink.idempotencyKey);
+      }
     }
     this.ledger.append({ type: 'task_cancelled', taskId, timestamp: new Date().toISOString(), ink });
     bus.publish({
@@ -612,16 +631,23 @@ export class PlumbExecutor implements AgentExecutor {
     }
   }
 
-  /** Record a settled outcome for a dedup entry and start its replay TTL window. */
+  /**
+   * Record a settled outcome for a dedup entry and start its replay TTL window.
+   * `taskId` must match the entry's own taskId — if a cancel+retry already
+   * replaced the slot with a new task, this exit belongs to a task that no
+   * longer owns the slot, and must not settle (or restart the TTL of) someone
+   * else's still-in-flight entry.
+   */
   private settleIdempotency(
     identity: string,
     key: string | undefined,
+    taskId: string,
     state: 'completed' | 'failed' | 'rejected',
     text: string,
   ): void {
     if (key === undefined) return;
     const entry = this.idempotency.get(identity)?.get(key);
-    if (!entry) return;
+    if (!entry || entry.taskId !== taskId) return;
     entry.outcome = { state, text };
     entry.expiresAt = Date.now() + (this.config.idempotencyTtlMs ?? 60_000);
   }

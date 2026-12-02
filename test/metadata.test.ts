@@ -4,10 +4,12 @@
 import { describe, it, expect, beforeAll, afterAll } from 'bun:test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, rmSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { RequestContext, ServerCallContext, type ExecutionEventBus } from '@a2a-js/sdk/server';
 import { PlumbExecutor } from '../src/core/executor.ts';
 import { Ledger } from '../src/core/ledger.ts';
 import { GenericAdapter } from '../src/adapters/generic.ts';
+import { deriveCallerUser } from '../src/core/server.ts';
 import type { PlumbConfig } from '../src/types.ts';
 
 const PORT = 9110;
@@ -368,5 +370,108 @@ describe('Idempotency dedup (unit)', () => {
     expect(replayA?.taskId).toBe(taskIdA); // identityA's duplicate only ever sees identityA's taskId
 
     await executor.shutdown();
+  });
+
+  it('settles only the owning task\'s slot on exit — taskId guard', async () => {
+    // A's shell traps TERM and ignores it, so cancel's SIGTERM does nothing —
+    // A only dies later from the kill-timeout SIGKILL, well after a retry (B)
+    // has already claimed the same idempotencyKey slot.
+    const idempotencyKey = `idem-taskid-guard-${Date.now()}`;
+    const cli = `sh -c "trap '' TERM; sleep 0.3"`;
+    const config: PlumbConfig = { cli, port: 0, taskTimeout: 300, idempotencyTtlMs: 60_000, killTimeout: 50 };
+    const executor = new PlumbExecutor(new GenericAdapter(cli), config, new Ledger());
+
+    const taskIdA = `tA-${idempotencyKey}`;
+    const doneA = executor.execute(fakeCtx({ taskId: taskIdA, contextId: 'cA', idempotencyKey }), fakeBus().bus);
+    await new Promise(r => setTimeout(r, 60)); // let A's process actually spawn
+
+    await executor.cancelTask(taskIdA, fakeBus().bus); // SIGTERM ignored; SIGKILL armed for 50ms out
+
+    const taskIdB = `tB-${idempotencyKey}`;
+    const doneB = executor.execute(fakeCtx({ taskId: taskIdB, contextId: 'cB', idempotencyKey }), fakeBus().bus);
+
+    // Past A's SIGKILL deadline — A's onExit has fired — but well before B's own 0.3s sleep ends.
+    await new Promise(r => setTimeout(r, 150));
+
+    const { bus: busDup, events: eventsDup } = fakeBus();
+    await executor.execute(fakeCtx({ taskId: `dup-${idempotencyKey}`, contextId: 'cDup', idempotencyKey }), busDup);
+    const failedEvent = eventsDup.find(e =>
+      e.kind === 'status-update' && (e as { status?: { state?: string } }).status?.state === 'failed');
+    expect(failedEvent).toBeUndefined(); // A's exit must never settle B's still-in-flight slot
+    const taskEvent = eventsDup.find(e => e.kind === 'task') as { id?: string } | undefined;
+    expect(taskEvent?.id).toBe(taskIdB); // replays B's live taskId, not A's
+
+    await doneA;
+    await doneB;
+    await executor.shutdown();
+  }, 10_000);
+
+  it('cancelling a task with an in-flight idempotencyKey drops the dedup slot for a fresh retry', async () => {
+    const idempotencyKey = `idem-cancel-fresh-${Date.now()}`;
+    const executor = makeExecutor("sh -c 'sleep 0.3; cat'", 60_000);
+
+    const taskIdA = `tA-${idempotencyKey}`;
+    const doneA = executor.execute(fakeCtx({ taskId: taskIdA, contextId: 'cA', idempotencyKey }), fakeBus().bus);
+    await new Promise(r => setTimeout(r, 60));
+
+    await executor.cancelTask(taskIdA, fakeBus().bus);
+    await doneA;
+
+    const taskIdB = `tB-${idempotencyKey}`;
+    await executor.execute(fakeCtx({ taskId: taskIdB, contextId: 'cB', idempotencyKey }), fakeBus().bus);
+    await executor.shutdown();
+
+    // Both got their own task_submitted entry — the retry was fresh, not deduped against the cancelled run.
+    expect(idempotencySubmits(idempotencyKey).map(e => e.taskId)).toEqual([taskIdA, taskIdB]);
+  }, 10_000);
+
+  it('throws before the timer arms — idempotency entry is removed, not left stuck', async () => {
+    class ThrowingAdapter extends GenericAdapter {
+      buildArgs(): string[] {
+        throw new Error('boom: cannot build args');
+      }
+    }
+    const idempotencyKey = `idem-throw-${Date.now()}`;
+    const config: PlumbConfig = { cli: 'cat', port: 0, taskTimeout: 300, idempotencyTtlMs: 60_000 };
+    const executor = new PlumbExecutor(new ThrowingAdapter('cat'), config, new Ledger());
+
+    await expect(
+      executor.execute(fakeCtx({ taskId: `t1-${idempotencyKey}`, contextId: 'c1', idempotencyKey }), fakeBus().bus),
+    ).rejects.toThrow();
+
+    // If the entry were left stuck in-flight, this retry would be replayed (and resolve, not throw).
+    await expect(
+      executor.execute(fakeCtx({ taskId: `t2-${idempotencyKey}`, contextId: 'c2', idempotencyKey }), fakeBus().bus),
+    ).rejects.toThrow();
+
+    await executor.shutdown();
+  });
+});
+
+describe('userBuilder identity derivation', () => {
+  it('userBuilder: no apiKey gives anon, unauthenticated', () => {
+    const user = deriveCallerUser(undefined, undefined);
+    expect(user).toEqual({ isAuthenticated: false, userName: 'anon' });
+  });
+
+  it('userBuilder: token A and token B give two different identities', () => {
+    const userA = deriveCallerUser('serverKey', 'Bearer token-A');
+    const userB = deriveCallerUser('serverKey', 'Bearer token-B');
+    expect(userA.isAuthenticated).toBe(true);
+    expect(userB.isAuthenticated).toBe(true);
+    expect(userA.userName).not.toBe(userB.userName);
+  });
+
+  it('userBuilder: the same token twice gives the same identity', () => {
+    const userA = deriveCallerUser('serverKey', 'Bearer token-same');
+    const userB = deriveCallerUser('serverKey', 'Bearer token-same');
+    expect(userA.userName).toBe(userB.userName);
+  });
+
+  it('userBuilder: a missing Authorization header with an apiKey set hashes the empty string, never anon', () => {
+    const user = deriveCallerUser('serverKey', undefined);
+    expect(user.isAuthenticated).toBe(true);
+    expect(user.userName).toBe(createHash('sha256').update('').digest('hex'));
+    expect(user.userName).not.toBe('anon');
   });
 });
