@@ -174,21 +174,36 @@ export class ProcessManager {
     await Promise.all(ids.map(id => new Promise<void>(resolve => {
       const proc = this.processes.get(id);
       if (!proc) { resolve(); return; }
-      let settled = false;
-      const finish = () => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        resolve();
-      };
-      const timer = setTimeout(() => {
-        killGroup(proc, 'SIGKILL');
-        finish();
-      }, timeout);
-      if (typeof timer.unref === 'function') timer.unref();
-      proc.on('exit', () => {
-        if (!proc.pid || groupIsEmpty(proc.pid)) finish();
-      });
+      const pid = proc.pid;
+      if (!pid) { resolve(); return; }
+
+      const killDeadline = Date.now() + timeout;
+      let killSent = false;
+      let killKillDeadline = 0;
+
+      // The direct child exiting does not mean the group is empty — a
+      // signalled sibling/grandchild can still be mid-death. Poll the group
+      // itself rather than resolving on the child's `exit` event (which can
+      // fire while a sibling is still dying) or waiting out the full timeout.
+      const poll = setInterval(() => {
+        if (groupIsEmpty(pid)) {
+          clearInterval(poll);
+          resolve();
+          return;
+        }
+        if (!killSent) {
+          if (Date.now() >= killDeadline) {
+            killGroup(proc, 'SIGKILL');
+            killSent = true;
+            killKillDeadline = Date.now() + 500;
+          }
+        } else if (Date.now() >= killKillDeadline) {
+          clearInterval(poll);
+          resolve();
+        }
+      }, 25);
+      if (typeof poll.unref === 'function') poll.unref();
+
       killGroup(proc, 'SIGTERM');
     })));
   }
