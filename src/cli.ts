@@ -581,7 +581,7 @@ program
       if (output.isFailure) {
         process.stderr.write(output.text + '\n');
         process.exit(1);
-      } else if (output.text) {
+      } else if (output.matched) {
         process.stdout.write(output.text + '\n');
       } else if (response.error) {
         const err = response.error as Record<string, unknown>;
