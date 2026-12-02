@@ -228,8 +228,9 @@ export class PlumbExecutor implements AgentExecutor {
     }
 
     // From here until the per-task timeout timer is armed inside execute{Oneshot,Persistent},
-    // a throw must not leave the idempotency entry stuck in-flight forever — catch, drop the
-    // slot (if it's still this task's own), and rethrow.
+    // a throw must not leave the idempotency entry, or this task's own bookkeeping maps,
+    // stuck in-flight forever — catch, drop the slot (if it's still this task's own) and
+    // the ink/identity entries, and rethrow.
     try {
       this.ledger.append({
         type: 'task_submitted',
@@ -256,6 +257,8 @@ export class PlumbExecutor implements AgentExecutor {
           table.delete(ink.idempotencyKey);
         }
       }
+      this.inkByTaskId.delete(taskId);
+      this.identityByTaskId.delete(taskId);
       throw err;
     }
   }
@@ -529,12 +532,16 @@ export class PlumbExecutor implements AgentExecutor {
     this.identityByTaskId.delete(taskId);
     // Cancelled runs did no work worth replaying — drop the dedup slot so a
     // retry with the same key gets a fresh run instead of a cancelled echo.
-    // Only drop it if it's still this task's own slot: a cancel that arrives
-    // late must not delete a different task's already-replaced entry.
+    // Only drop it if it's still this task's own slot AND still in flight
+    // (no outcome yet): a cancel that arrives late must not delete a different
+    // task's already-replaced entry, nor reopen a slot that already settled
+    // through handleEvents before the cancel arrived — a settled slot is left
+    // to expire by its own replay TTL.
     if (ink?.idempotencyKey !== undefined && identity !== undefined) {
       const table = this.idempotency.get(identity);
-      if (table?.get(ink.idempotencyKey)?.taskId === taskId) {
-        table.delete(ink.idempotencyKey);
+      const entry = table?.get(ink.idempotencyKey);
+      if (entry?.taskId === taskId && entry.outcome === undefined) {
+        table!.delete(ink.idempotencyKey);
       }
     }
     this.ledger.append({ type: 'task_cancelled', taskId, timestamp: new Date().toISOString(), ink });
