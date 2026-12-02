@@ -134,6 +134,36 @@ describe('GuardedPushSender', () => {
     }
     expect(captured).not.toContain('SEKRETTOKEN');
     expect(captured).toContain('push_delivery_failed');
+    // the line must stay diagnosable: task id, host and a short reason, none of them the url
+    expect(captured).toContain(`"taskId":"${task.id}"`);
+    expect(captured).toContain('"host":"198.51.100.7"');
+    expect(captured).toContain('"reason":"Error"');
+  });
+
+  it('a non-2xx reply is logged as HTTP <status> with the host, not the url', async () => {
+    const store = {
+      load: async () => [{ id: 'c1', url: 'https://198.51.100.7/hook?token=SEKRETTOKEN' }],
+      save: async () => {},
+      delete: async () => {},
+    };
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = Object.assign(async () => new Response('x', { status: 500 }), originalFetch) as typeof fetch;
+    const originalWrite = process.stderr.write.bind(process.stderr);
+    let captured = '';
+    process.stderr.write = ((chunk: string | Uint8Array) => {
+      captured += typeof chunk === 'string' ? chunk : chunk.toString();
+      return true;
+    }) as typeof process.stderr.write;
+    try {
+      const sender = new GuardedPushSender(store);
+      await sender.send(task);
+    } finally {
+      globalThis.fetch = originalFetch;
+      process.stderr.write = originalWrite;
+    }
+    expect(captured).toContain('"reason":"HTTP 500"');
+    expect(captured).toContain('"host":"198.51.100.7"');
+    expect(captured).not.toContain('SEKRETTOKEN');
   });
 
   it('passes redirect: "error" for a safe config', async () => {
