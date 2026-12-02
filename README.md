@@ -73,7 +73,7 @@ plumb fleet status     # health of all of them
 ```
 
 Three agents, three ports, one network. An orchestrator can now hand a review to Claude,
-a refactor to Cursor and a long session to Pi, and stream all three. Schema: [FLEET.md](docs/FLEET.md).
+a refactor to Cursor and a task to the third agent, and stream all three. Schema: [FLEET.md](docs/FLEET.md).
 
 ## Every task, on disk
 
