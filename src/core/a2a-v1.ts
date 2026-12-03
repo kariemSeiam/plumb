@@ -289,8 +289,8 @@ export function messageIdMiddleware() {
     const message = body && MESSAGE_METHODS.has(body.method) ? body.params?.message : undefined;
     // A present-but-not-an-object message (string, number, boolean, array, null) is a protocol
     // error: answer -32602 here instead of letting the SDK throw or answer -32603.
-    if (message !== undefined && !isPlainObject(message) && (body.method === 'message/send' || body.method === 'message/stream')) {
-      return rpcError(res, body.id, -32602, SEND_PARAMS_ERROR);
+    if (message !== undefined && !isPlainObject(message) && (body?.method === 'message/send' || body?.method === 'message/stream')) {
+      return rpcError(res, body?.id, -32602, SEND_PARAMS_ERROR);
     }
     if (isPlainObject(message) && (message.messageId === undefined || message.messageId === null)) {
       message.messageId = randomUUID();
