@@ -66,10 +66,10 @@ for (const method of ['message/send', 'message/stream']) {
       });
     }
 
-    it('null answers HTTP 200 (not a 500); base has the same -32603 gap', async () => {
+    it('null answers HTTP 200 with -32602 (was -32603 on base)', async () => {
       const { res, text } = await rawPost(method, { message: null });
       expect(res.status).toBe(200);
-      expect(errorOf(text)?.code).toBe(-32603);
+      expect(errorOf(text)?.code).toBe(-32602);
     });
   });
 }
@@ -81,6 +81,19 @@ for (const method of ['SendMessage', 'SendStreamingMessage']) {
         const { res, text } = await rawPost(method, { message });
         expect(res.status).toBe(200);
         expect(errorOf(text)?.code).toBe(-32601); // unrecognized without the v1.0 header
+      });
+    }
+  });
+}
+
+for (const method of ['SendMessage', 'SendStreamingMessage']) {
+  describe(`${method} with A2A-Version 1.0 and a non-object message`, () => {
+    for (const [label, message] of [...BAD_MESSAGES, ['null', null] as [string, unknown]]) {
+      it(`${label} answers HTTP 200 with -32602 and starts no task`, async () => {
+        const { res, text } = await rawPost(method, { message }, { 'A2A-Version': '1.0' });
+        expect(res.status).toBe(200);
+        expect(errorOf(text)?.code).toBe(-32602);
+        expect(text).not.toContain('statusUpdate');
       });
     }
   });
@@ -137,5 +150,6 @@ describe('malformed body on /a2a/rest/v1/message:send', () => {
     const text = await res.text();
     expect(res.status).toBe(400);
     expect(res.headers.get('content-type')).not.toContain('application/json');
+    expect(text).not.toContain('"jsonrpc"');
   });
 });
