@@ -275,6 +275,8 @@ export function jsonRpcParseErrorMiddleware() {
 }
 
 const MESSAGE_METHODS = new Set(['SendMessage', 'SendStreamingMessage', 'message/send', 'message/stream']);
+const SEND_PARAMS_ERROR = 'Invalid params: message must be an object';
+const isPlainObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** Fill a missing `message.messageId` with a fresh id; never overwrites one that's present.
  * Only touches a plain non-array object whose `messageId` is absent (undefined or null) —
@@ -285,8 +287,12 @@ export function messageIdMiddleware() {
     if (req.method !== 'POST') return next();
     const body = req.body as Json | undefined;
     const message = body && MESSAGE_METHODS.has(body.method) ? body.params?.message : undefined;
-    const isPlainObject = typeof message === 'object' && message !== null && !Array.isArray(message);
-    if (isPlainObject && (message.messageId === undefined || message.messageId === null)) {
+    // A present-but-not-an-object message (string, number, boolean, array, null) is a protocol
+    // error: answer -32602 here instead of letting the SDK throw or answer -32603.
+    if (message !== undefined && !isPlainObject(message) && (body.method === 'message/send' || body.method === 'message/stream')) {
+      return rpcError(res, body.id, -32602, SEND_PARAMS_ERROR);
+    }
+    if (isPlainObject(message) && (message.messageId === undefined || message.messageId === null)) {
       message.messageId = randomUUID();
     }
     next();
@@ -320,6 +326,11 @@ export function a2aVersionMiddleware(taskStore: PlumbTaskStore) {
     }
     const mapped = METHODS_V1_TO_V03[v1Method];
     if (!mapped) return rpcError(res, body.id, -32601, `Method not found: ${v1Method}`);
+
+    if ((v1Method === 'SendMessage' || v1Method === 'SendStreamingMessage')
+      && body.params?.message !== undefined && !isPlainObject(body.params.message)) {
+      return rpcError(res, body.id, -32602, SEND_PARAMS_ERROR);
+    }
 
     req.body = { ...body, method: mapped, params: paramsFromV1(v1Method, body.params) };
 
