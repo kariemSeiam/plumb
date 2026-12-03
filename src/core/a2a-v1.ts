@@ -276,13 +276,19 @@ export function jsonRpcParseErrorMiddleware() {
 
 const MESSAGE_METHODS = new Set(['SendMessage', 'SendStreamingMessage', 'message/send', 'message/stream']);
 
-/** Fill a missing `message.messageId` with a fresh id; never overwrites one that's present. */
+/** Fill a missing `message.messageId` with a fresh id; never overwrites one that's present.
+ * Only touches a plain non-array object whose `messageId` is absent (undefined or null) —
+ * any other shape (string, number, boolean, array, null, or an explicit "") passes through
+ * untouched so the SDK's own validation answers -32602 as on base. */
 export function messageIdMiddleware() {
   return (req: Request, res: Response, next: NextFunction) => {
     if (req.method !== 'POST') return next();
     const body = req.body as Json | undefined;
     const message = body && MESSAGE_METHODS.has(body.method) ? body.params?.message : undefined;
-    if (message && !message.messageId) message.messageId = randomUUID();
+    const isPlainObject = typeof message === 'object' && message !== null && !Array.isArray(message);
+    if (isPlainObject && (message.messageId === undefined || message.messageId === null)) {
+      message.messageId = randomUUID();
+    }
     next();
   };
 }
