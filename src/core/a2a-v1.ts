@@ -13,6 +13,27 @@ export const SUPPORTED_VERSIONS = ['0.3', '1.0'] as const;
 
 type Json = Record<string, any>;
 
+// a2a-itk CORE-ERR-007: A2A-specific error codes carry a google.rpc.ErrorInfo in `error.data`
+// on v1.0 responses, so a client can branch on `reason` without parsing `message`.
+// Codes are the SDK's own (@a2a-js/sdk A2A_ERROR_CODE) plus plumb's VERSION_NOT_SUPPORTED;
+// -32008 is not defined by the SDK and is left out.
+const ERROR_REASON: Record<number, string> = {
+  [-32001]: 'TASK_NOT_FOUND',
+  [-32002]: 'TASK_NOT_CANCELABLE',
+  [-32003]: 'PUSH_NOTIFICATION_NOT_SUPPORTED',
+  [-32004]: 'UNSUPPORTED_OPERATION',
+  [-32005]: 'CONTENT_TYPE_NOT_SUPPORTED',
+  [-32006]: 'INVALID_AGENT_RESPONSE',
+  [-32007]: 'AUTHENTICATED_EXTENDED_CARD_NOT_CONFIGURED',
+  [VERSION_NOT_SUPPORTED]: 'VERSION_NOT_SUPPORTED',
+};
+
+function errorInfo(code: number): Json[] | undefined {
+  const reason = ERROR_REASON[code];
+  if (!reason) return undefined;
+  return [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason, domain: 'a2a-protocol.org' }];
+}
+
 const METHODS_V1_TO_V03: Record<string, string> = {
   SendMessage: 'message/send',
   SendStreamingMessage: 'message/stream',
@@ -128,7 +149,12 @@ function pushConfigToV1(r: Json): Json {
 
 /** Translate one v0.3 JSON-RPC response to v1, given the (v1) method that was called. */
 export function responseToV1(method: string, body: Json): Json {
-  if (!body || body.error || body.result === undefined) return body;
+  if (!body) return body;
+  if (body.error) {
+    const data = errorInfo(body.error.code);
+    return data ? { ...body, error: { ...body.error, data } } : body;
+  }
+  if (body.result === undefined) return body;
   const r = body.result;
   let result: unknown = r;
   switch (method) {
@@ -259,7 +285,9 @@ export function listTasks(store: PlumbTaskStore, p: Json = {}): Json {
 // The JSON-RPC binding carries protocol errors in the body; the status line
 // stays 200 (a2a-itk VER-NEG-001, JSONRPC-ERR-002).
 function rpcError(res: Response, id: unknown, code: number, message: string, status = 200) {
-  res.status(status).json({ jsonrpc: '2.0', id: id ?? null, error: { code, message } });
+  const data = errorInfo(code);
+  const error: Json = data ? { code, message, data } : { code, message };
+  res.status(status).json({ jsonrpc: '2.0', id: id ?? null, error });
 }
 
 /** JSON-RPC-scoped error handler for /a2a/jsonrpc: a malformed body becomes a

@@ -49,6 +49,7 @@ The Agent Card is one document for both: v1.0 clients read `supportedInterfaces`
 | No `kind` discriminator | done | asserted in the streaming and `SendMessage` tests |
 | `Task.history`, `artifacts`, `metadata` | done | `ListTasks` tests |
 | `statusUpdate.final` | dropped | v1 has no such field; terminal state is the signal |
+| ErrorInfo `data` on A2A-specific errors (-32001 to -32009) | done | `test/a2a-error-info.test.ts` |
 
 ## Missing, on purpose
 
@@ -57,7 +58,6 @@ The Agent Card is one document for both: v1.0 clients read `supportedInterfaces`
 | gRPC binding | separate card |
 | HTTP+JSON (REST) binding in v1.0 form | `/a2a/rest` still serves the SDK's v0.3 REST shape and does no version negotiation |
 | `tenant` routing | one agent per server |
-| ErrorInfo `data` on errors | errors carry `code` and `message` only |
 | Push payload in v1 form | the SDK sender posts the v0.3 task object to the configured URL |
 | Persistent push configs | held in memory, lost on restart |
 | Agent Card signatures | not produced |
