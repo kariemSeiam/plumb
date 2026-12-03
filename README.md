@@ -125,7 +125,7 @@ for oneshot agents it kills the child process. A `pushNotificationConfig.url` mu
 Plumb does not think, decide or remember. It moves bytes between processes and records what happened.
 No dashboard (health is `200` or not), no orchestration (you route, plumb carries),
 no hosted service, no plugin marketplace. Small enough to read in an afternoon:
-`bun test` runs 253 tests in about 35 seconds.
+`bun test` runs 292 tests in about 35 seconds.
 
 ## Next
 
@@ -138,6 +138,7 @@ no hosted service, no plugin marketplace. Small enough to read in an afternoon:
 - [x] A retried `idempotencyKey` returns the first answer instead of rerunning, scoped per caller; a cancel never deletes a settled slot
 - [x] A caller-supplied push-notification URL cannot reach private, loopback or metadata addresses
 - [x] `plumb fleet validate` rejects a `mode` the adapter does not run
+- [x] JSON-RPC protocol errors answer HTTP 200 (bad version, bad JSON, a non-object `message` is `-32602`), and a missing `messageId` is generated
 - [ ] Signed agent cards
 
 ## Run it from source
