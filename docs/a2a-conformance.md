@@ -49,7 +49,7 @@ The Agent Card is one document for both: v1.0 clients read `supportedInterfaces`
 | No `kind` discriminator | done | asserted in the streaming and `SendMessage` tests |
 | `Task.history`, `artifacts`, `metadata` | done | `ListTasks` tests |
 | `statusUpdate.final` | dropped | v1 has no such field; terminal state is the signal |
-| ErrorInfo `data` on A2A-specific errors (-32001 to -32009) | done | `test/a2a-error-info.test.ts` |
+| ErrorInfo `data` on A2A-specific errors (-32001 to -32007, -32009) | done | `test/a2a-error-info.test.ts` (-32001 and -32009 exercised; -32008 has no mapping on purpose) |
 
 ## Missing, on purpose
 
