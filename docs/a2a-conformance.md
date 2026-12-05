@@ -27,6 +27,7 @@ The Agent Card is one document for both: v1.0 clients read `supportedInterfaces`
 | `VersionNotSupportedError` (-32009) | done | `unsupported version` |
 | `SendMessage` | done | `v1.0 SendMessage` |
 | `SendStreamingMessage` (SSE `StreamResponse` wrappers) | done | `v1.0 SendStreamingMessage` |
+| `ContentTypeNotSupported` (-32005) when `acceptedOutputModes` excludes `text/plain`, `text/*`, `*/*` | done | `test/a2a-content-type.test.ts` |
 | `GetTask` (unset `historyLength` = full history) | done | `GetTask returns a ProtoJSON task` |
 | `ListTasks`: contextId, status, statusTimestampAfter, pageSize (1–100, default 50), pageToken, historyLength, includeArtifacts, totalSize | done | `ListTasks` tests (order, pagination, filters, `-32602`) |
 | `CancelTask` | done, translated only | method mapping in `a2a-v1.ts`; no v1 test |
