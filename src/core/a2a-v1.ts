@@ -232,6 +232,16 @@ function decodeToken(tok: string): [string, string] | null {
 
 class InvalidParams extends Error {}
 
+// a2a-itk CORE-ERR-008: plumb's adapters answer text only. A v1.0 SendMessage /
+// SendStreamingMessage whose acceptedOutputModes excludes every text-ish media type
+// range is rejected before a task is created, instead of being answered with text
+// the client told us it cannot use.
+const TEXT_PLAIN_ACCEPTABLE = new Set(['text/plain', 'text/*', '*/*']);
+function acceptsTextPlain(mode: unknown): boolean {
+  return typeof mode === 'string'
+    && TEXT_PLAIN_ACCEPTABLE.has(mode.toLowerCase().split(';')[0]!.trim());
+}
+
 export function listTasks(store: PlumbTaskStore, p: Json = {}): Json {
   const pageSize = p.pageSize ?? 50;
   if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100) {
@@ -355,9 +365,14 @@ export function a2aVersionMiddleware(taskStore: PlumbTaskStore) {
     const mapped = METHODS_V1_TO_V03[v1Method];
     if (!mapped) return rpcError(res, body.id, -32601, `Method not found: ${v1Method}`);
 
-    if ((v1Method === 'SendMessage' || v1Method === 'SendStreamingMessage')
-      && body.params?.message !== undefined && !isPlainObject(body.params.message)) {
-      return rpcError(res, body.id, -32602, SEND_PARAMS_ERROR);
+    if (v1Method === 'SendMessage' || v1Method === 'SendStreamingMessage') {
+      if (body.params?.message !== undefined && !isPlainObject(body.params.message)) {
+        return rpcError(res, body.id, -32602, SEND_PARAMS_ERROR);
+      }
+      const modes = body.params?.configuration?.acceptedOutputModes;
+      if (Array.isArray(modes) && modes.length > 0 && !modes.some(acceptsTextPlain)) {
+        return rpcError(res, body.id, -32005, 'Incompatible content types: this agent produces text/plain');
+      }
     }
 
     req.body = { ...body, method: mapped, params: paramsFromV1(v1Method, body.params) };
