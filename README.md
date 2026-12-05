@@ -139,6 +139,7 @@ no hosted service, no plugin marketplace. Small enough to read in an afternoon:
 - [x] A caller-supplied push-notification URL cannot reach private, loopback or metadata addresses
 - [x] `plumb fleet validate` rejects a `mode` the adapter does not run
 - [x] JSON-RPC protocol errors answer HTTP 200 (bad version, bad JSON, a non-object `message` is `-32602`), and a missing `messageId` is generated
+- [x] A2A v1.0 answers `-32005` ContentTypeNotSupported when `acceptedOutputModes` excludes text (the bare `text` shorthand still counts), and A2A-specific errors carry ErrorInfo data
 - [ ] Signed agent cards
 
 ## Run it from source
