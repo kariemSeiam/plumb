@@ -236,7 +236,7 @@ class InvalidParams extends Error {}
 // SendStreamingMessage whose acceptedOutputModes excludes every text-ish media type
 // range is rejected before a task is created, instead of being answered with text
 // the client told us it cannot use.
-const TEXT_PLAIN_ACCEPTABLE = new Set(['text/plain', 'text/*', '*/*']);
+const TEXT_PLAIN_ACCEPTABLE = new Set(['text/plain', 'text/*', '*/*', 'text']);
 function acceptsTextPlain(mode: unknown): boolean {
   return typeof mode === 'string'
     && TEXT_PLAIN_ACCEPTABLE.has(mode.toLowerCase().split(';')[0]!.trim());
@@ -369,7 +369,7 @@ export function a2aVersionMiddleware(taskStore: PlumbTaskStore) {
       if (body.params?.message !== undefined && !isPlainObject(body.params.message)) {
         return rpcError(res, body.id, -32602, SEND_PARAMS_ERROR);
       }
-      const modes = body.params?.configuration?.acceptedOutputModes;
+      const modes = body.params?.configuration?.acceptedOutputModes ?? body.params?.configuration?.accepted_output_modes;
       if (Array.isArray(modes) && modes.length > 0 && !modes.some(acceptsTextPlain)) {
         return rpcError(res, body.id, -32005, 'Incompatible content types: this agent produces text/plain');
       }
