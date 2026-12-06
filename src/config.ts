@@ -147,20 +147,19 @@ export async function validateFleetConfig(config: FleetConfig): Promise<FleetVal
     }
     seenPorts.add(agent.port);
 
-    const match = detection.find(d =>
-      agent.cli.includes(d.name.toLowerCase()) ||
-      (typeof d.path === 'string' && d.path.includes(agent.cli.split(/[/\s]/).filter(Boolean).pop() ?? agent.cli))
-    );
+    const adapter = detectAdapter(agent.cli);
 
-    if (!match || !match.found) {
+    if (!adapter.binary) {
       warnings.push(`no registered adapter matches '${agent.cli}' — will fall back to generic adapter`);
+    } else {
+      const match = detection.find(d => d.name === adapter.displayName);
+      if (!match || !match.found) {
+        warnings.push(`adapter '${adapter.displayName}' matches but '${adapter.binary}' is not found on this machine`);
+      }
     }
 
-    if (agent.mode) {
-      const adapter = detectAdapter(agent.cli);
-      if (agent.mode !== adapter.mode) {
-        errors.push(`agent '${agent.id}' declares mode '${agent.mode}' but its adapter runs in '${adapter.mode}' mode`);
-      }
+    if (agent.mode && agent.mode !== adapter.mode) {
+      errors.push(`agent '${agent.id}' declares mode '${agent.mode}' but its adapter runs in '${adapter.mode}' mode`);
     }
 
     results.push({ id: agent.id, cli: agent.cli, port: agent.port, errors, warnings });
