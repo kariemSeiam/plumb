@@ -95,7 +95,7 @@ Checks the config file without starting anything.
 - Parses `plumb.yaml` (or `plumb.yml`, or `./config/plumb.yaml` — first match wins).
 - Detects installed adapters via `detect()`.
 - Reports errors (duplicate IDs, invalid ports, missing required fields).
-- Reports warnings (no registered adapter for CLI → will use generic fallback).
+- Reports warnings (no registered adapter for CLI → will use generic fallback; adapter matched but its binary is not found on PATH → the agent will fail to start on this machine).
 
 Exit 0 if valid, 1 if errors found.
 
